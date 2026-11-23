@@ -157,7 +157,7 @@ export function PendingPaybillApprovals({
         <div className="flex items-center gap-2.5 flex-wrap">
           <Smartphone className="w-4 h-4 text-terminal-green" />
           <span className="font-extrabold text-white tracking-wider text-xs uppercase">
-            MANUAL PAYMENT APPROVALS — M-PESA PAYBILL 919700 (ACC: 0018255401)
+            MANUAL PAYMENT APPROVALS — M-PESA PAYBILL 985050 (ACC: 0900644301)
           </span>
           {pendingPayments.length > 0 ? (
             <span className="px-2 py-0.5 rounded bg-terminal-gold/20 text-terminal-gold border border-terminal-gold/40 text-[10px] font-extrabold tracking-widest uppercase animate-pulse">

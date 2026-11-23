@@ -28,7 +28,7 @@ export function PaymentHistoryTable({ payments }: PaymentHistoryTableProps) {
           </span>
         </div>
         <span className="text-[10px] text-terminal-subtext uppercase tracking-widest hidden sm:inline">
-          Paybill 919700 &amp; NOWPayments Logs
+          Paybill 985050 &amp; NOWPayments Logs
         </span>
       </div>
 

@@ -155,9 +155,9 @@ export function PaymentStatusClient({
   const paybillProofGmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
     "Support@xauusdtracker.com"
   )}&su=${encodeURIComponent(
-    `Paybill Payment Proof (919700) - Order ${orderId || details?.orderId || ""}`
+    `Paybill Payment Proof (985050) - Order ${orderId || details?.orderId || ""}`
   )}&body=${encodeURIComponent(
-    `Hi XAUUSD Tracker Support,\n\nI have completed M-Pesa Paybill payment (Paybill: 919700, Account: 0018255401).\nOrder Reference: ${
+    `Hi XAUUSD Tracker Support,\n\nI have completed M-Pesa Paybill payment (Paybill: 985050, Account: 0900644301).\nOrder Reference: ${
       orderId || details?.orderId || "[Order ID]"
     }\nPlease find my payment proof attached for Pro activation.\n\nAccount Email: `
   )}`;
@@ -172,7 +172,7 @@ export function PaymentStatusClient({
             <span className="badge-pro">
               <Sparkles className="h-3 w-3" />
               {isPaybill
-                ? "M-PESA PAYBILL 919700"
+                ? "M-PESA PAYBILL 985050"
                 : isIntaSend
                 ? "INTASEND M-PESA GATEWAY"
                 : "NOWPAYMENTS GATEWAY"}
@@ -273,7 +273,7 @@ export function PaymentStatusClient({
               </h1>
               <p className="text-sm text-slate-400 max-w-md mx-auto leading-relaxed">
                 {isPaybill
-                  ? "If you haven't emailed your M-Pesa Paybill (919700 / Acc: 0018255401) screenshot yet, send it to Support@xauusdtracker.com. Once an admin approves your proof, your Pro access activates immediately."
+                  ? "If you haven't emailed your M-Pesa Paybill (985050 / Acc: 0900644301) screenshot yet, send it to Support@xauusdtracker.com. Once an admin approves your proof, your Pro access activates immediately."
                   : isIntaSend
                   ? "Please check your phone for the M-Pesa PIN prompt if you haven't authorized it yet. Your institutional clearance will unlock automatically once confirmed."
                   : "We are actively listening for network confirmations on your deposit. Your institutional clearance will unlock automatically the instant block confirmations are reached."}

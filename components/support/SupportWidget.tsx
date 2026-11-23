@@ -26,8 +26,8 @@ const COMPLAINT_TOPICS = [
   {
     id: "paybill-proof",
     label: "Paybill Payment Proof",
-    subject: "Paybill Payment Proof (919700) - XAUUSD Tracker",
-    body: "Hi XAUUSD Tracker Support,\n\nI have paid via M-Pesa Paybill (Paybill: 919700, Account: 0018255401). Please find my proof of payment attached for manual Pro activation.\n\nAccount Email: \nPlan Tier (Monthly $48 / Yearly $188): \nM-Pesa Confirmation Code: \nPhone Number Used: ",
+    subject: "Paybill Payment Proof (985050) - XAUUSD Tracker",
+    body: "Hi XAUUSD Tracker Support,\n\nI have paid via M-Pesa Paybill (Paybill: 985050, Account: 0900644301). Please find my proof of payment attached for manual Pro activation.\n\nAccount Email: \nPlan Tier (Monthly $48 / Yearly $188): \nM-Pesa Confirmation Code: \nPhone Number Used: ",
   },
   {
     id: "payment",

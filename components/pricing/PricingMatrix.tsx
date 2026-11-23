@@ -166,7 +166,7 @@ export function PricingMatrix({ isSubscribed = false, activePlanId = null }: Pri
           <div>
             <h4 className="text-sm font-semibold text-white">100% Risk-Free Guarantee</h4>
             <p className="text-xs text-slate-400">
-              Fast activation upon payment confirmation. Pay seamlessly via M-Pesa Paybill (919700 · Acc: 0018255401) &amp; send proof to Support@xauusdtracker.com, or pay with Cryptocurrency (USDT, BTC, ETH &amp; 200+ coins via NOWPayments).
+              Fast activation upon payment confirmation. Pay seamlessly via M-Pesa Paybill (985050 · Acc: 0900644301) &amp; send proof to Support@xauusdtracker.com, or pay with Cryptocurrency (USDT, BTC, ETH &amp; 200+ coins via NOWPayments).
             </p>
           </div>
         </div>
@@ -198,7 +198,7 @@ export function PricingMatrix({ isSubscribed = false, activePlanId = null }: Pri
           <div className="card-muted p-4 space-y-1.5">
             <h3 className="font-semibold text-white text-sm">How does M-Pesa Paybill &amp; Crypto checkout work?</h3>
             <p className="text-slate-400 leading-relaxed">
-              When you click Subscribe, you can choose between M-Pesa Paybill (Paybill 919700, Account 0018255401 — send your payment proof to Support@xauusdtracker.com for manual Pro activation) or Cryptocurrency (USDT, Bitcoin, Ethereum, and 200+ coins via NOWPayments for automatic activation).
+              When you click Subscribe, you can choose between M-Pesa Paybill (Paybill 985050, Account 0900644301 — send your payment proof to Support@xauusdtracker.com for manual Pro activation) or Cryptocurrency (USDT, Bitcoin, Ethereum, and 200+ coins via NOWPayments for automatic activation).
             </p>
           </div>
 

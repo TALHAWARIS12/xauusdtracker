@@ -38,7 +38,7 @@ vi.mock("@/lib/prisma", () => {
   };
 });
 
-describe("M-Pesa Paybill (919700) Checkout & Admin Approval Flow", () => {
+describe("M-Pesa Paybill (985050) Checkout & Admin Approval Flow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -60,7 +60,7 @@ describe("M-Pesa Paybill (919700) Checkout & Admin Approval Flow", () => {
       expect(data.error).toContain("valid email");
     });
 
-    it("records a PENDING PAYBILL payment with Paybill 919700 & Account 0018255401 for guest user", async () => {
+    it("records a PENDING PAYBILL payment with Paybill 985050 & Account 0900644301 for guest user", async () => {
       const { auth } = await import("@/auth");
       const { prisma } = await import("@/lib/prisma");
 
@@ -98,8 +98,8 @@ describe("M-Pesa Paybill (919700) Checkout & Admin Approval Flow", () => {
       const data = await res.json();
       expect(data.success).toBe(true);
       expect(data.orderId).toBe("pay_pb_123");
-      expect(data.paybillNumber).toBe("919700");
-      expect(data.accountNumber).toBe("0018255401");
+      expect(data.paybillNumber).toBe("985050");
+      expect(data.accountNumber).toBe("0900644301");
       expect(data.supportEmail).toBe("Support@xauusdtracker.com");
       expect(data.amountUsd).toBe(48);
 

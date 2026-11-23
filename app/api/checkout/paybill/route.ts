@@ -4,8 +4,8 @@ import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { getPlanById } from "@/lib/plan-config";
 
-const PAYBILL_NUMBER = "919700";
-const ACCOUNT_NUMBER = "0018255401";
+const PAYBILL_NUMBER = "985050";
+const ACCOUNT_NUMBER = "0900644301";
 const SUPPORT_EMAIL = "Support@xauusdtracker.com";
 
 export async function POST(req: Request) {

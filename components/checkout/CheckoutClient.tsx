@@ -31,8 +31,8 @@ interface CheckoutClientProps {
 type PaymentOption = "mpesa" | "crypto";
 type CryptoOption = "USDT_TRC20" | "USDT_ERC20" | "BTC" | "ETH";
 
-const PAYBILL_NUMBER = "919700";
-const ACCOUNT_NUMBER = "0018255401";
+const PAYBILL_NUMBER = "985050";
+const ACCOUNT_NUMBER = "0900644301";
 const SUPPORT_EMAIL = "Support@xauusdtracker.com";
 const KES_RATE = 129;
 
@@ -279,7 +279,7 @@ export function CheckoutClient({
           Complete Your Pro Subscription
         </h1>
         <p className="text-xs sm:text-sm text-slate-400 max-w-xl mx-auto">
-          Pay via M-Pesa Paybill (<strong className="text-white">919700</strong>) &amp; send proof to support for activation, or pay instantly with 200+ Cryptocurrencies (NOWPayments).
+          Pay via M-Pesa Paybill (<strong className="text-white">985050</strong>) &amp; send proof to support for activation, or pay instantly with 200+ Cryptocurrencies (NOWPayments).
         </p>
       </div>
 
