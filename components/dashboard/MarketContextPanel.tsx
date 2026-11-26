@@ -70,7 +70,12 @@ export function MarketContextPanel({ context, isSubscribed }: MarketContextPanel
   return (
     <section aria-label="Market conditions" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {items.map(({ key, label, icon: Icon, value, detail }) => (
-        <div key={key} className="card p-5 transition hover:border-white/10" id={`context-${key}`}>
+        <div
+          key={key}
+          className="card p-5 transition hover:border-white/10"
+          id={`context-${key}`}
+          data-onboarding={key}
+        >
           <div className="flex items-center justify-between">
             <span className="stat-label">{label}</span>
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.04] text-slate-300">

@@ -140,6 +140,44 @@
   }
 }
 
+/* ---------------------------- Onboarding guide ---------------------------- */
+@keyframes onb-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes onb-panel-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes onb-sheet-up {
+  from { opacity: 0.4; transform: translateY(100%); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes onb-step-forward {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes onb-step-back {
+  from { opacity: 0; transform: translateX(-14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes onb-accent-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(242, 185, 59, 0.35); }
+  50% { box-shadow: 0 0 0 6px rgba(242, 185, 59, 0); }
+}
+.onb-fade-in { animation: onb-fade-in 360ms ease-out both; }
+.onb-panel-in { animation: onb-panel-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.onb-sheet-up { animation: onb-sheet-up 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.onb-step-forward { animation: onb-step-forward 340ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.onb-step-back { animation: onb-step-back 340ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.onb-accent-pulse { animation: onb-accent-pulse 1.8s ease-in-out infinite; }
+.onb-root > * { transition-property: opacity; }
+.onb-closing > * {
+  opacity: 0 !important;
+  transition: opacity 200ms ease !important;
+  pointer-events: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

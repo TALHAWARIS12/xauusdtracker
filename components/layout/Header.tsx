@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { Crown, LogOut, Menu, Sparkles, X } from "lucide-react";
+import { CircleQuestionMark, Crown, LogOut, Menu, Sparkles, X } from "lucide-react";
 import { handleSignOut } from "@/actions/auth-actions";
 import { BrandLogo } from "@/components/layout/BrandLogo";
+import { ONBOARDING_OPEN_EVENT } from "@/components/onboarding/OnboardingTour";
+import { clearAllSessionProgress } from "@/lib/onboarding/client";
 
 interface HeaderProps {
   session?: {
@@ -38,6 +40,15 @@ export function Header({ session, isPro = false }: HeaderProps) {
   };
 
   const initials = (session?.user?.email ?? "?").slice(0, 1).toUpperCase();
+  const isOnDashboard = pathname.startsWith("/dashboard");
+
+  const handleOpenGuideClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    setMobileOpen(false);
+    if (isOnDashboard) {
+      e.preventDefault();
+      window.dispatchEvent(new CustomEvent(ONBOARDING_OPEN_EVENT));
+    }
+  };
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-white/[0.06] bg-ink-950/75 backdrop-blur-xl">
@@ -81,6 +92,18 @@ export function Header({ session, isPro = false }: HeaderProps) {
 
         {/* Right actions */}
         <div className="flex items-center gap-2">
+          <Link
+            href="/dashboard?guide=1"
+            onClick={handleOpenGuideClick}
+            className="btn-ghost px-2.5 py-2 text-slate-400 hover:text-gold-300"
+            title="Dashboard Guide"
+            aria-label="Open Dashboard Guide"
+            id="header-dashboard-guide"
+          >
+            <CircleQuestionMark className="h-4 w-4" />
+            <span className="hidden lg:inline text-xs font-medium">Guide</span>
+          </Link>
+
           {isPro ? (
             <span className="badge-pro" id="header-pro-badge" title="Your Pro access is active">
               <Crown className="h-3.5 w-3.5" />
@@ -105,7 +128,7 @@ export function Header({ session, isPro = false }: HeaderProps) {
                 </span>
                 <span className="max-w-[140px] truncate">{session.user.email}</span>
               </Link>
-              <form action={handleSignOut}>
+              <form action={handleSignOut} onSubmit={() => clearAllSessionProgress()}>
                 <button type="submit" className="btn-ghost" title="Sign out" id="header-signout">
                   <LogOut className="h-4 w-4" />
                   <span className="sr-only">Sign out</span>
@@ -153,9 +176,18 @@ export function Header({ session, isPro = false }: HeaderProps) {
                 {route.label}
               </Link>
             ))}
+            <Link
+              href="/dashboard?guide=1"
+              onClick={handleOpenGuideClick}
+              className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium text-gold-300 hover:bg-white/[0.04]"
+              id="mobile-dashboard-guide"
+            >
+              <CircleQuestionMark className="h-4 w-4" />
+              Dashboard Guide
+            </Link>
             <div className="mt-2 flex gap-2 border-t border-white/[0.06] pt-3">
               {session?.user ? (
-                <form action={handleSignOut} className="w-full">
+                <form action={handleSignOut} onSubmit={() => clearAllSessionProgress()} className="w-full">
                   <button type="submit" className="btn-secondary w-full">
                     <LogOut className="h-4 w-4" /> Sign out
                   </button>

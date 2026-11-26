@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { CandlestickChart, Crown, Lock, Sparkles, Shield, EyeOff } from "lucide-react";
@@ -19,6 +19,8 @@ import { MarketPressureCards } from "@/components/dashboard/MarketPressureCards"
 import { PositionFlowTable } from "@/components/dashboard/PositionFlowTable";
 import { PaymentSuccessModal } from "@/components/dashboard/PaymentSuccessModal";
 import { PaywallGateOverlay } from "@/components/dashboard/PaywallGateOverlay";
+import { OnboardingTour } from "@/components/onboarding/OnboardingTour";
+import type { OnboardingLiveSnapshot } from "@/components/onboarding/OnboardingStepContent";
 import type { ChartPriceLines } from "@/components/dashboard/TradingChart";
 
 const TradingChart = dynamic(() => import("@/components/dashboard/TradingChart"), {
@@ -33,11 +35,19 @@ const TradingChart = dynamic(() => import("@/components/dashboard/TradingChart")
 interface DashboardClientProps {
   initialSubscribed: boolean;
   userEmail?: string | null;
+  userId?: string | null;
 }
 
 type TimeframeOption = "1M" | "5M" | "15M";
 
-export function DashboardClient({ initialSubscribed, userEmail }: DashboardClientProps) {
+const SESSION_LABELS: Record<"ASIAN" | "LONDON" | "NEW_YORK" | "LONDON_NY_OVERLAP", string> = {
+  ASIAN: "Asian Session",
+  LONDON: "London Session",
+  NEW_YORK: "New York Session",
+  LONDON_NY_OVERLAP: "London / New York Overlap",
+};
+
+export function DashboardClient({ initialSubscribed, userEmail, userId = null }: DashboardClientProps) {
   const searchParams = useSearchParams();
   const paymentParam = searchParams.get("payment");
 
@@ -100,6 +110,28 @@ export function DashboardClient({ initialSubscribed, userEmail }: DashboardClien
         : null,
     [isSubscribed, l]
   );
+
+  // Live snapshot ref read by the onboarding tour without triggering tour re-renders on every tick.
+  const onboardingLiveRef = useRef<OnboardingLiveSnapshot | null>(null);
+  const buyRatio = market.orderFlow ? market.orderFlow.buyRatio : model.buyers.share;
+  const sellRatio = market.orderFlow ? market.orderFlow.sellRatio : model.sellers.share;
+  onboardingLiveRef.current = {
+    isSubscribed,
+    timeframe,
+    trend: marketContext.trend,
+    momentum: marketContext.momentum,
+    volatility: marketContext.volatilityRegime,
+    sessionLabel: SESSION_LABELS[marketContext.session.sessionName],
+    sessionPeak: marketContext.session.isPeakVolume,
+    buyPct: Math.min(100, Math.max(0, buyRatio * 100)),
+    sellPct: Math.min(100, Math.max(0, sellRatio * 100)),
+    flowFromLiveTrades: Boolean(market.orderFlow),
+    wsStatus: market.wsStatus,
+    connectionMode: market.connectionMode,
+    lastUpdated: market.lastUpdated,
+    hasLiveBook: Boolean(market.orderBook?.bids?.length && market.orderBook?.asks?.length),
+    hasSetup: Boolean(setupEvaluation?.hasSetup),
+  };
 
   return (
     <div className="container-app py-8 space-y-8">
@@ -169,6 +201,7 @@ export function DashboardClient({ initialSubscribed, userEmail }: DashboardClien
           aria-label="Gold Price Action Chart"
           className="card relative lg:col-span-2 flex flex-col overflow-hidden"
           id="candlestick-chart-section"
+          data-onboarding="price-chart"
         >
           <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] bg-white/[0.02] px-5 py-3.5">
             <div className="flex items-center gap-3">
@@ -178,7 +211,10 @@ export function DashboardClient({ initialSubscribed, userEmail }: DashboardClien
               <h2 className="text-sm font-semibold text-white">XAU/USD Candlestick Chart</h2>
 
               {/* Timeframe selector */}
-              <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.02] p-1">
+              <div
+                className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.02] p-1"
+                data-onboarding="chart-timeframe"
+              >
                 {(["1M", "5M", "15M"] as TimeframeOption[]).map((tf) => (
                   <button
                     key={tf}
@@ -255,6 +291,17 @@ export function DashboardClient({ initialSubscribed, userEmail }: DashboardClien
       <PaymentSuccessModal
         isOpen={showSuccessModal}
         onClose={() => setShowSuccessModal(false)}
+      />
+
+      {/* Interactive Dashboard Onboarding Tour */}
+      <OnboardingTour
+        userId={userId}
+        ready={model.ready}
+        blocked={showSuccessModal}
+        isSubscribed={isSubscribed}
+        timeframe={timeframe}
+        onSetTimeframe={setTimeframe}
+        liveRef={onboardingLiveRef}
       />
     </div>
   );

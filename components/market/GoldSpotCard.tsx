@@ -103,7 +103,7 @@ export function GoldSpotCard({ market, isPro, className }: GoldSpotCardProps) {
         </div>
 
         {/* Explicit WebSocket Lifecycle Status Indicator */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2" data-onboarding="data-freshness">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold border ${statusInfo.cls}`}
             id="ws-lifecycle-badge"
@@ -170,7 +170,7 @@ export function GoldSpotCard({ market, isPro, className }: GoldSpotCardProps) {
 
       {/* Quick stats: Volume, 24h High, 24h Low matching Binance XAUUSDT */}
       <dl className="relative mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <div className="card-muted col-span-2 p-4 sm:col-span-1">
+        <div className="card-muted col-span-2 p-4 sm:col-span-1" data-onboarding="estimated-volume">
           <dt className="stat-label">24h Traded Volume</dt>
           <dd className="mt-1 stat-value" id="gold-spot-volume">
             {mounted ? (

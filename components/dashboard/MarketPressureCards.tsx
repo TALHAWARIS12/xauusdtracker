@@ -46,6 +46,7 @@ export function MarketPressureCards({
       aria-label="Binance Real-Time Order Flow & Volume Delta"
       className={`space-y-4 ${className}`}
       id="market-pressure-analytics"
+      data-onboarding="buy-sell-pressure"
     >
       {/* Header Eyebrow */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">

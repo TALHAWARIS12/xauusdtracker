@@ -36,7 +36,12 @@ export function PositionFlowTable({ rows, isSubscribed, currentPrice = 4140.0 }:
       : rows;
 
   return (
-    <section aria-label="Market positioning breakdown" className="card relative overflow-hidden" id="position-flow-table">
+    <section
+      aria-label="Market positioning breakdown"
+      className="card relative overflow-hidden"
+      id="position-flow-table"
+      data-onboarding="position-flow"
+    >
       <header className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.02] px-6 py-4">
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gold-400/10 text-gold-300">

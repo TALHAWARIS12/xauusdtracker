@@ -26,6 +26,7 @@ export function TradeSetupCard({ evaluation, isSubscribed }: TradeSetupCardProps
       aria-label="Algorithmic Trade Signals"
       className="card relative flex flex-col overflow-hidden"
       id="trade-setup-card"
+      data-onboarding="trade-levels"
     >
       <header className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.02] px-6 py-4">
         <div className="flex items-center gap-2.5">

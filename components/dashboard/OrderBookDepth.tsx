@@ -36,6 +36,7 @@ export function OrderBookDepth({
       aria-label="Binance Live Order Book Depth"
       className="card relative flex h-full flex-col overflow-hidden"
       id="order-book-depth-section"
+      data-onboarding="order-book"
     >
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.02] px-4 py-3.5">
         <div className="flex items-center gap-2.5">

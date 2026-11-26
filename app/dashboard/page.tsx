@@ -38,6 +38,7 @@ export default async function DashboardPage() {
       <DashboardClient
         initialSubscribed={isSubscribed}
         userEmail={session?.user?.email}
+        userId={session?.user?.id ?? null}
       />
     </Suspense>
   );

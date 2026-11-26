@@ -63,6 +63,30 @@ model User {
   payments                  Payment[]
   adminAuditEventsPerformed AdminAuditEvent[]  @relation("AdminActor")
   adminAuditEventsTarget    AdminAuditEvent[]  @relation("AdminTarget")
+  onboarding                UserOnboarding?
+}
+
+enum OnboardingStatus {
+  COMPLETED
+  DISMISSED
+}
+
+/// Per-user dashboard onboarding tour state. One row per user (userId is the
+/// primary key), so repeated saves are idempotent upserts and never duplicate.
+model UserOnboarding {
+  userId        String           @id
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status        OnboardingStatus
+  /// How a dismissal happened: "SKIP" or "CLOSE" (null when completed).
+  dismissMethod String?
+  /// Zero-based index of the last step the user saw.
+  lastStep      Int              @default(0)
+  /// Tour content version; bump ONBOARDING_VERSION to re-show after major changes.
+  version       Int              @default(1)
+  completedAt   DateTime?
+  dismissedAt   DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
 }
 
 model Plan {
