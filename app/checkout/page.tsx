@@ -1,12 +1,14 @@
 import { auth } from "@/auth";
 import { getUserSubscription } from "@/lib/subscription";
 import { CheckoutClient } from "@/components/checkout/CheckoutClient";
+import { NOINDEX_ROBOTS } from "@/lib/seo";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Secure Checkout — M-Pesa Paybill & Crypto",
   description:
     "Subscribe to XAUUSD Tracker using M-Pesa Paybill (985050) or Cryptocurrency via NOWPayments.",
+  robots: NOINDEX_ROBOTS,
 };
 
 interface CheckoutPageProps {

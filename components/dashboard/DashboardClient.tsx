@@ -135,6 +135,7 @@ export function DashboardClient({ initialSubscribed, userEmail, userId = null }:
 
   return (
     <div className="container-app py-8 space-y-8">
+      <h1 className="sr-only">Live XAU/USD Gold Market Dashboard</h1>
       {/* Paywall status & upgrade banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
         <div className="flex items-center gap-3">

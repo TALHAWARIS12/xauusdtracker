@@ -7,6 +7,8 @@ const __dirname = path.dirname(__filename);
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  compress: true,
+  poweredByHeader: false,
   transpilePackages: ["lightweight-charts"],
   webpack: (config) => {
     config.resolve.alias["@"] = path.resolve(__dirname);

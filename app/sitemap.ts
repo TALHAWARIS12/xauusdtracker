@@ -1,58 +1,59 @@
 import type { MetadataRoute } from "next";
+import { SITE_URL } from "@/lib/seo";
+import { SEO_GUIDES } from "@/lib/guides";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://xauusdtracker.com";
-  const lastModified = new Date();
+  const now = new Date();
+  const legalUpdated = new Date("2026-10-01T00:00:00.000Z");
 
-  return [
+  const coreRoutes: MetadataRoute.Sitemap = [
     {
-      url: `${baseUrl}/`,
-      lastModified,
-      changeFrequency: "always",
+      url: `${SITE_URL}/`,
+      lastModified: now,
+      changeFrequency: "daily",
       priority: 1.0,
     },
     {
-      url: `${baseUrl}/dashboard`,
-      lastModified,
-      changeFrequency: "always",
+      url: `${SITE_URL}/pricing`,
+      lastModified: now,
+      changeFrequency: "weekly",
       priority: 0.9,
     },
     {
-      url: `${baseUrl}/pricing`,
-      lastModified,
+      url: `${SITE_URL}/guides`,
+      lastModified: now,
       changeFrequency: "weekly",
       priority: 0.85,
     },
+  ];
+
+  const guideRoutes: MetadataRoute.Sitemap = SEO_GUIDES.map((guide) => ({
+    url: `${SITE_URL}${guide.path}`,
+    lastModified: new Date(`${guide.updatedAt}T00:00:00.000Z`),
+    changeFrequency: "monthly",
+    priority: 0.8,
+  }));
+
+  const legalRoutes: MetadataRoute.Sitemap = [
     {
-      url: `${baseUrl}/login`,
-      lastModified,
-      changeFrequency: "monthly",
-      priority: 0.6,
-    },
-    {
-      url: `${baseUrl}/register`,
-      lastModified,
-      changeFrequency: "monthly",
-      priority: 0.6,
-    },
-    {
-      url: `${baseUrl}/terms`,
-      lastModified,
+      url: `${SITE_URL}/terms`,
+      lastModified: legalUpdated,
       changeFrequency: "monthly",
       priority: 0.4,
     },
     {
-      url: `${baseUrl}/privacy`,
-      lastModified,
+      url: `${SITE_URL}/privacy`,
+      lastModified: legalUpdated,
       changeFrequency: "monthly",
       priority: 0.4,
     },
     {
-      url: `${baseUrl}/disclaimer`,
-      lastModified,
+      url: `${SITE_URL}/disclaimer`,
+      lastModified: legalUpdated,
       changeFrequency: "monthly",
       priority: 0.4,
     },
   ];
-}
 
+  return [...coreRoutes, ...guideRoutes, ...legalRoutes];
+}

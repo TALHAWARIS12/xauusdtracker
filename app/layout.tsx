@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
@@ -6,17 +7,38 @@ import { SupportWidget } from "@/components/support/SupportWidget";
 import { VisitorTracker } from "@/components/analytics/VisitorTracker";
 import { auth } from "@/auth";
 import { getSubscriptionStatus } from "@/lib/subscription";
+import { DEFAULT_OG_IMAGE, PUBLIC_ROUTE_SEO, SITE_NAME, SITE_URL } from "@/lib/seo";
+import { buildGlobalGraphSchema } from "@/lib/schema";
+import { JsonLd } from "@/components/seo/JsonLd";
 
-const siteUrl = process.env.NEXT_PUBLIC_APP_URL || "https://xauusdtracker.com";
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+  display: "swap",
+  variable: "--font-inter",
+});
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
+  display: "swap",
+  variable: "--font-plus-jakarta-sans",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  display: "swap",
+  variable: "--font-jetbrains-mono",
+});
 
 export const metadata: Metadata = {
-  metadataBase: new URL(siteUrl),
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: "XAUUSD Tracker | Live Gold Price, Order Flow & Trade Signals",
-    template: "%s | XAUUSD Tracker",
+    default: PUBLIC_ROUTE_SEO.home.absoluteTitle,
+    template: `%s | ${SITE_NAME}`,
   },
-  description:
-    "Track the live XAU/USD gold price with buyer vs. seller sentiment, market volume, institutional liquidation pools, and automated trade signals in a real-time dashboard.",
+  description: PUBLIC_ROUTE_SEO.home.description,
   keywords: [
     "XAUUSD Tracker",
     "xauusdtracker.com",
@@ -28,10 +50,7 @@ export const metadata: Metadata = {
     "forex gold trading",
     "live gold chart",
   ],
-  applicationName: "XAUUSD Tracker",
-  alternates: {
-    canonical: "/",
-  },
+  applicationName: SITE_NAME,
   robots: {
     index: true,
     follow: true,
@@ -46,17 +65,17 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     locale: "en_US",
-    url: siteUrl,
-    siteName: "XAUUSD Tracker",
-    title: "XAUUSD Tracker | Live Gold Price, Order Flow & Trade Signals",
-    description:
-      "Real-time institutional XAU/USD gold price tracking, buyer vs. seller order flow, liquidity pools, and high-probability trade setups.",
+    url: `${SITE_URL}/`,
+    siteName: SITE_NAME,
+    title: PUBLIC_ROUTE_SEO.home.absoluteTitle,
+    description: PUBLIC_ROUTE_SEO.home.description,
+    images: [DEFAULT_OG_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
-    title: "XAUUSD Tracker | Live Gold Price, Order Flow & Trade Signals",
-    description:
-      "Real-time institutional XAU/USD gold price tracking, buyer vs. seller order flow, liquidity pools, and high-probability trade setups.",
+    title: PUBLIC_ROUTE_SEO.home.absoluteTitle,
+    description: PUBLIC_ROUTE_SEO.home.description,
+    images: [DEFAULT_OG_IMAGE.url],
   },
 };
 
@@ -64,15 +83,7 @@ export const viewport: Viewport = {
   themeColor: "#06080F",
 };
 
-const jsonLd = {
-  "@context": "https://schema.org",
-  "@type": "WebSite",
-  name: "XAUUSD Tracker",
-  alternateName: ["XAUUSDTracker", "XAU/USD Gold Tracker"],
-  url: siteUrl,
-  description:
-    "Track the live XAU/USD gold price with buyer vs. seller sentiment, market volume, order book depth and automated trade signals.",
-};
+const globalSchema = buildGlobalGraphSchema();
 
 export default async function RootLayout({
   children,
@@ -87,18 +98,12 @@ export default async function RootLayout({
   const isPro = await getSubscriptionStatus(session?.user?.id);
 
   return (
-    <html lang="en" className="dark">
+    <html
+      lang="en"
+      className={`dark ${inter.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
+    >
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
-          rel="stylesheet"
-        />
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-        />
+        <JsonLd id="schema-global" data={globalSchema} />
       </head>
       <body className="flex min-h-screen flex-col">
         <Header session={session} isPro={isPro} />

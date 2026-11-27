@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import {
   ArrowRight,
   Sparkles,
@@ -14,6 +15,14 @@ import { getSubscriptionStatus } from "@/lib/subscription";
 import { PricingMatrix } from "@/components/pricing/PricingMatrix";
 import { HomeSpotWidget } from "@/components/market/HomeSpotWidget";
 import { ReviewsAndProfitWall } from "@/components/community/ReviewsAndProfitWall";
+import { buildPublicMetadata, PUBLIC_ROUTE_SEO } from "@/lib/seo";
+import { buildHomePageSchema } from "@/lib/schema";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { SEO_GUIDES } from "@/lib/guides";
+
+export const metadata: Metadata = buildPublicMetadata(PUBLIC_ROUTE_SEO.home);
+
+const homeSchema = buildHomePageSchema();
 
 export default async function HomePage() {
   let session = null;
@@ -25,6 +34,7 @@ export default async function HomePage() {
 
   return (
     <div className="flex-1 space-y-20 pb-16">
+      <JsonLd id="schema-home" data={homeSchema} />
       {/* HERO SECTION */}
       <section className="relative overflow-hidden pt-12 sm:pt-20 lg:pt-24">
         {/* Glow backdrop */}
@@ -42,13 +52,13 @@ export default async function HomePage() {
 
           {/* Heading */}
           <h1 className="font-display text-4xl sm:text-6xl lg:text-7xl font-extrabold text-white tracking-tight leading-[1.08] animate-fade-up">
-            Trade Gold with <br className="hidden sm:inline" />
+            Trade XAU/USD Gold with <br className="hidden sm:inline" />
             <span className="text-gradient-gold">Institutional Order Flow</span> Clarity
           </h1>
 
           {/* Subheading */}
           <p className="text-base sm:text-lg text-slate-300 max-w-2xl mx-auto leading-relaxed animate-fade-up">
-            Real-time gold spot price, buyer vs. seller volume sentiment, algorithmic liquidation pools, and automated trade signals in one polished dashboard.
+            Real-time XAU/USD spot price, live buyer vs. seller volume sentiment, L2 order book depth, algorithmic liquidity pools, and trade signals in one polished dashboard.
           </p>
 
           {/* CTAs */}
@@ -94,7 +104,7 @@ export default async function HomePage() {
       <section className="container-app max-w-5xl">
         <div className="text-center space-y-2 mb-6">
           <span className="eyebrow">LIVE MARKET PREVIEW</span>
-          <h2 className="text-2xl font-bold text-white">Real-Time Gold Ticker & Volume Delta</h2>
+          <h2 className="text-2xl font-bold text-white">Real-Time XAU/USD Spot Price &amp; Buyer vs. Seller Volume Delta</h2>
         </div>
         <HomeSpotWidget isPro={isSubscribed} />
       </section>
@@ -104,7 +114,7 @@ export default async function HomePage() {
         <div className="text-center space-y-3 max-w-2xl mx-auto">
           <span className="eyebrow">PROPRIETARY QUANTITATIVE SUITE</span>
           <h2 className="font-display text-3xl font-bold text-white tracking-tight">
-            Engineered for Precision Gold Trading
+            Engineered for Precision XAU/USD Gold Trading
           </h2>
           <p className="text-sm text-slate-400 leading-relaxed">
             Eliminate guesswork with mathematical price action structures, transparent indicators, and automated risk models.
@@ -169,14 +179,14 @@ export default async function HomePage() {
             AFFORDABLE SAAS ACCESS
           </span>
           <h2 className="font-display text-3xl sm:text-4xl font-bold text-white tracking-tight">
-            Choose Your Trading Plan
+            Choose Your XAU/USD Analytics Plan
           </h2>
           <p className="text-sm text-slate-400 leading-relaxed">
             Select your preferred subscription tier to unlock full institutional gold analytics and real-time execution signals.
           </p>
         </div>
 
-        <PricingMatrix isSubscribed={isSubscribed} />
+        <PricingMatrix isSubscribed={isSubscribed} hasSectionHeading />
       </section>
 
       {/* VERIFIED TRADER REVIEWS & COMMUNITY PROFIT WALL */}
@@ -184,6 +194,49 @@ export default async function HomePage() {
         userEmail={session?.user?.email}
         isSubscribed={isSubscribed}
       />
+
+      {/* XAU/USD ORDER FLOW & TRADING GUIDES (Contextual Internal Links) */}
+      <section aria-labelledby="guides-section-heading" className="container-app space-y-8">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="space-y-2 max-w-2xl">
+            <span className="eyebrow">XAU/USD RESEARCH &amp; GUIDES</span>
+            <h2
+              id="guides-section-heading"
+              className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight"
+            >
+              Learn Gold Order Flow, Liquidity Zones &amp; Position Sizing
+            </h2>
+          </div>
+          <Link
+            href="/guides"
+            className="text-xs font-semibold text-gold-300 hover:text-gold-200 transition-colors self-start sm:self-auto"
+          >
+            View All Guides →
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {SEO_GUIDES.map((guide) => (
+            <Link
+              key={guide.slug}
+              href={guide.path}
+              className="card p-6 flex flex-col justify-between gap-4 transition hover:border-gold-300/35 group"
+            >
+              <div className="space-y-2.5">
+                <span className="eyebrow block">{guide.eyebrow}</span>
+                <h3 className="font-display text-base font-semibold text-white group-hover:text-gold-200 transition-colors">
+                  {guide.title}
+                </h3>
+                <p className="text-xs text-slate-400 leading-relaxed">{guide.description}</p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gold-300 pt-2">
+                <span>Read guide</span>
+                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+              </span>
+            </Link>
+          ))}
+        </div>
+      </section>
 
       {/* FINAL CTA BANNER */}
       <section className="container-app max-w-5xl">

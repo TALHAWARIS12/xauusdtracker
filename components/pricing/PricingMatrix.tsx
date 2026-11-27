@@ -4,17 +4,25 @@ import { useState } from "react";
 import Link from "next/link";
 import { Check, Crown, Sparkles, ArrowRight, ShieldCheck, HelpCircle } from "lucide-react";
 import { PRICING_PLANS } from "@/lib/plan-config";
+import { PRICING_FAQS } from "@/lib/schema";
 
 interface PricingMatrixProps {
   isSubscribed?: boolean;
   activePlanId?: string | null;
+  /** Set true when the parent section already renders an <h2> heading above the matrix. */
+  hasSectionHeading?: boolean;
 }
 
-export function PricingMatrix({ isSubscribed = false, activePlanId = null }: PricingMatrixProps) {
+export function PricingMatrix({
+  isSubscribed = false,
+  activePlanId = null,
+  hasSectionHeading = false,
+}: PricingMatrixProps) {
   const [selectedPlanId, setSelectedPlanId] = useState<string>(activePlanId || "monthly");
 
   return (
     <div className="space-y-12" id="pricing-matrix-container">
+      {!hasSectionHeading && <h2 className="sr-only">Subscription Plans</h2>}
       {/* 2 Subscription Cards Matrix */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-stretch max-w-4xl mx-auto">
         {PRICING_PLANS.map((plan) => {
@@ -164,7 +172,7 @@ export function PricingMatrix({ isSubscribed = false, activePlanId = null }: Pri
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
-            <h4 className="text-sm font-semibold text-white">100% Risk-Free Guarantee</h4>
+            <h3 className="text-sm font-semibold text-white">100% Risk-Free Guarantee</h3>
             <p className="text-xs text-slate-400">
               Fast activation upon payment confirmation. Pay seamlessly via M-Pesa Paybill (985050 · Acc: 0900644301) &amp; send proof to Support@xauusdtracker.com, or pay with Cryptocurrency (USDT, BTC, ETH &amp; 200+ coins via NOWPayments).
             </p>
@@ -195,26 +203,12 @@ export function PricingMatrix({ isSubscribed = false, activePlanId = null }: Pri
         </div>
 
         <div className="grid gap-3 text-xs">
-          <div className="card-muted p-4 space-y-1.5">
-            <h3 className="font-semibold text-white text-sm">How does M-Pesa Paybill &amp; Crypto checkout work?</h3>
-            <p className="text-slate-400 leading-relaxed">
-              When you click Subscribe, you can choose between M-Pesa Paybill (Paybill 985050, Account 0900644301 — send your payment proof to Support@xauusdtracker.com for manual Pro activation) or Cryptocurrency (USDT, Bitcoin, Ethereum, and 200+ coins via NOWPayments for automatic activation).
-            </p>
-          </div>
-
-          <div className="card-muted p-4 space-y-1.5">
-            <h3 className="font-semibold text-white text-sm">What is the difference between Free and Pro access?</h3>
-            <p className="text-slate-400 leading-relaxed">
-              The free view displays aggregated estimates and delayed sentiment with order flow depth blurred. Subscribing to Pro unlocks unthrottled zero-delay tick data, live order book clusters, dynamic Fibonacci targets, and automated trade signals.
-            </p>
-          </div>
-
-          <div className="card-muted p-4 space-y-1.5">
-            <h3 className="font-semibold text-white text-sm">Can I cancel my subscription at any time?</h3>
-            <p className="text-slate-400 leading-relaxed">
-              Yes. You can manage or cancel your subscription at any time from your Account settings. Access remains active through the end of your prepaid period.
-            </p>
-          </div>
+          {PRICING_FAQS.map((faq) => (
+            <div key={faq.question} className="card-muted p-4 space-y-1.5">
+              <h3 className="font-semibold text-white text-sm">{faq.question}</h3>
+              <p className="text-slate-400 leading-relaxed">{faq.answer}</p>
+            </div>
+          ))}
         </div>
       </div>
     </div>

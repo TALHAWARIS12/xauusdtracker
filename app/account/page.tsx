@@ -7,6 +7,14 @@ import { getSubscriptionStatus } from "@/lib/subscription";
 import { ChangePasswordForm } from "@/components/account/ChangePasswordForm";
 import { ReferralPanel } from "@/components/account/ReferralPanel";
 import { getReferralStats } from "@/actions/referral-actions";
+import { NOINDEX_ROBOTS } from "@/lib/seo";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Account Overview",
+  description: "Manage your XAUUSD Tracker profile, subscription clearance, password, and referral rewards.",
+  robots: NOINDEX_ROBOTS,
+};
 
 export default async function AccountPage() {
   const session = await auth();

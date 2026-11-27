@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { auth } from "@/auth";
 import { getSubscriptionStatus } from "@/lib/subscription";
 import { DashboardClient } from "@/components/dashboard/DashboardClient";
+import { NOINDEX_ROBOTS } from "@/lib/seo";
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +11,7 @@ export const metadata: Metadata = {
   title: "Live Gold Market Dashboard",
   description:
     "Real-time XAU/USD gold price telemetry, buyer vs seller volume ratio, live candlestick charts, order book depth, and automated trade signals.",
+  robots: NOINDEX_ROBOTS,
 };
 
 function DashboardFallback() {

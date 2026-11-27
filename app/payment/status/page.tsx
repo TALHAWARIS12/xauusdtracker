@@ -2,10 +2,12 @@ import { Metadata } from "next";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { PaymentStatusClient } from "@/components/payment/PaymentStatusClient";
+import { NOINDEX_ROBOTS } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "Payment Status | XAUUSD Intelligence",
+  title: "Payment Status",
   description: "Real-time payment confirmation and subscription clearance tracking.",
+  robots: NOINDEX_ROBOTS,
 };
 
 interface PaymentStatusPageProps {
@@ -72,13 +74,13 @@ export default async function PaymentStatusPage({
   }
 
   return (
-    <main className="min-h-[80vh] flex items-center justify-center">
+    <div className="min-h-[80vh] flex items-center justify-center">
       <PaymentStatusClient
         initialOrderId={resolvedOrderId}
         urlStatus={status}
         initialInvoiceId={invoiceId}
         initialProvider={resolvedProvider}
       />
-    </main>
+    </div>
   );
 }

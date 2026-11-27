@@ -1,9 +1,23 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { Shield, Lock } from "lucide-react";
+import { buildPublicMetadata, PUBLIC_ROUTE_SEO } from "@/lib/seo";
+import { buildLegalPageSchema } from "@/lib/schema";
+import { JsonLd } from "@/components/seo/JsonLd";
+
+export const metadata: Metadata = buildPublicMetadata(PUBLIC_ROUTE_SEO.privacy);
+
+const privacySchema = buildLegalPageSchema({
+  name: "Privacy Policy — XAUUSD Tracker",
+  breadcrumbLabel: "Privacy Policy",
+  description: PUBLIC_ROUTE_SEO.privacy.description,
+  path: PUBLIC_ROUTE_SEO.privacy.path,
+});
 
 export default function PrivacyPage() {
   return (
     <div className="flex-1 bg-terminal-black text-xs font-mono p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto w-full space-y-6 select-none">
+      <JsonLd id="schema-privacy" data={privacySchema} />
       <div className="bg-terminal-surface border border-terminal-border rounded-lg p-5 flex items-center gap-3.5">
         <div className="p-2.5 bg-terminal-card border border-terminal-gold/40 rounded-lg text-terminal-gold">
           <Shield className="w-6 h-6" />

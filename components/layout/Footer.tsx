@@ -4,7 +4,7 @@ import { BrandLogo } from "@/components/layout/BrandLogo";
 export function Footer() {
   return (
     <footer className="mt-16 border-t border-white/[0.06] bg-ink-950/60">
-      <div className="container-app grid gap-10 py-12 md:grid-cols-4">
+      <div className="container-app grid gap-10 py-12 md:grid-cols-5">
         <div className="space-y-3 md:col-span-2">
           <div className="flex items-center gap-2.5">
             <BrandLogo className="h-7 w-7" />
@@ -18,23 +18,33 @@ export function Footer() {
           </p>
         </div>
 
-        <div>
-          <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Product</h3>
+        <nav aria-label="Product">
+          <p className="mb-3 font-display text-xs font-semibold uppercase tracking-wider text-slate-500">Product</p>
           <ul className="space-y-2 text-sm">
             <li><Link href="/dashboard" className="text-slate-300 transition hover:text-white">Live Dashboard</Link></li>
             <li><Link href="/pricing" className="text-slate-300 transition hover:text-white">Pricing</Link></li>
+            <li><Link href="/guides" className="text-slate-300 transition hover:text-white">Trading Guides</Link></li>
             <li><Link href="/account" className="text-slate-300 transition hover:text-white">My Account</Link></li>
           </ul>
-        </div>
+        </nav>
 
-        <div>
-          <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Legal</h3>
+        <nav aria-label="Guides">
+          <p className="mb-3 font-display text-xs font-semibold uppercase tracking-wider text-slate-500">Guides</p>
+          <ul className="space-y-2 text-sm">
+            <li><Link href="/guides/xauusd-order-flow-and-order-book" className="text-slate-300 transition hover:text-white">Order Flow &amp; Depth</Link></li>
+            <li><Link href="/guides/xauusd-liquidity-zones-and-sessions" className="text-slate-300 transition hover:text-white">Liquidity &amp; Sessions</Link></li>
+            <li><Link href="/guides/xauusd-position-size-and-risk-guide" className="text-slate-300 transition hover:text-white">Lot Sizing &amp; Risk</Link></li>
+          </ul>
+        </nav>
+
+        <nav aria-label="Legal">
+          <p className="mb-3 font-display text-xs font-semibold uppercase tracking-wider text-slate-500">Legal</p>
           <ul className="space-y-2 text-sm">
             <li><Link href="/disclaimer" className="text-slate-300 transition hover:text-white">Risk Disclaimer</Link></li>
             <li><Link href="/privacy" className="text-slate-300 transition hover:text-white">Privacy Policy</Link></li>
             <li><Link href="/terms" className="text-slate-300 transition hover:text-white">Terms of Service</Link></li>
           </ul>
-        </div>
+        </nav>
       </div>
 
       <div className="border-t border-white/[0.06] bg-ink-950/80">

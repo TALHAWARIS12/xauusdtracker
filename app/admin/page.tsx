@@ -1,6 +1,14 @@
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
+import type { Metadata } from "next";
+import { NOINDEX_ROBOTS } from "@/lib/seo";
+
+export const metadata: Metadata = {
+  title: "Admin Console",
+  description: "XAUUSD Tracker administrative dashboard.",
+  robots: NOINDEX_ROBOTS,
+};
 import {
   Shield,
   Users,

@@ -1,9 +1,23 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { FileText, ShieldAlert } from "lucide-react";
+import { buildPublicMetadata, PUBLIC_ROUTE_SEO } from "@/lib/seo";
+import { buildLegalPageSchema } from "@/lib/schema";
+import { JsonLd } from "@/components/seo/JsonLd";
+
+export const metadata: Metadata = buildPublicMetadata(PUBLIC_ROUTE_SEO.terms);
+
+const termsSchema = buildLegalPageSchema({
+  name: "Terms of Service — XAUUSD Tracker",
+  breadcrumbLabel: "Terms of Service",
+  description: PUBLIC_ROUTE_SEO.terms.description,
+  path: PUBLIC_ROUTE_SEO.terms.path,
+});
 
 export default function TermsPage() {
   return (
     <div className="flex-1 bg-terminal-black text-xs font-mono p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto w-full space-y-6 select-none">
+      <JsonLd id="schema-terms" data={termsSchema} />
       <div className="bg-terminal-surface border border-terminal-border rounded-lg p-5 flex items-center gap-3.5">
         <div className="p-2.5 bg-terminal-card border border-terminal-gold/40 rounded-lg text-terminal-gold">
           <FileText className="w-6 h-6" />

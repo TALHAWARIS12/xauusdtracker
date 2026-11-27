@@ -3,8 +3,16 @@ import { CheckCircle2, XCircle, Clock, ArrowRight, LayoutDashboard, ShieldAlert 
 import { cookies } from "next/headers";
 import { auth } from "@/auth";
 import { getSubscriptionStatus } from "@/lib/subscription";
+import { NOINDEX_ROBOTS } from "@/lib/seo";
+import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Checkout Result",
+  description: "Verification status for your XAUUSD Tracker subscription checkout.",
+  robots: NOINDEX_ROBOTS,
+};
 
 interface CheckoutResultProps {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
