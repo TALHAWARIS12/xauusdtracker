@@ -19,6 +19,7 @@ import { MarketPressureCards } from "@/components/dashboard/MarketPressureCards"
 import { PositionFlowTable } from "@/components/dashboard/PositionFlowTable";
 import { PaymentSuccessModal } from "@/components/dashboard/PaymentSuccessModal";
 import { PaywallGateOverlay } from "@/components/dashboard/PaywallGateOverlay";
+import { CopytradeBanner } from "@/components/broker/CopytradeButton";
 import { OnboardingTour } from "@/components/onboarding/OnboardingTour";
 import type { OnboardingLiveSnapshot } from "@/components/onboarding/OnboardingStepContent";
 import type { ChartPriceLines } from "@/components/dashboard/TradingChart";
@@ -179,6 +180,12 @@ export function DashboardClient({ initialSubscribed, userEmail, userId = null }:
           </Link>
         )}
       </div>
+
+      {/* Official Partner Broker Copytrade Banner (visible to all users, including paid Pro members) */}
+      <CopytradeBanner
+        id="dashboard-copytrade-banner"
+        buttonId="dashboard-copytrade-btn"
+      />
 
       {/* Prominent Gold Spot Widget */}
       <GoldSpotCard market={market} isPro={isSubscribed} />

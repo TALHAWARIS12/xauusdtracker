@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Lock, Mail, ArrowRight, AlertCircle, CheckCircle2, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { loginUser, LoginState } from "@/actions/auth-actions";
 import { BrandLogo } from "@/components/layout/BrandLogo";
+import { CopytradeButton } from "@/components/broker/CopytradeButton";
 
 function LoginForm() {
   const searchParams = useSearchParams();
@@ -41,9 +42,16 @@ function LoginForm() {
       <div className="bg-ink-900 border border-white/[0.08] shadow-[0_24px_50px_-12px_rgba(0,0,0,0.7)] rounded-2xl p-7 sm:p-8">
         {/* Enrolled Success Banner */}
         {enrolled && !state?.error && (
-          <div className="mb-6 p-3.5 bg-bull-500/10 border border-bull-500/30 rounded-xl flex items-center gap-3 text-xs text-bull-300">
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-bull-400" />
-            <span>Account created successfully. Please sign in with your credentials.</span>
+          <div className="mb-6 p-3.5 bg-bull-500/10 border border-bull-500/30 rounded-xl space-y-3 text-xs text-bull-300">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-bull-400" />
+              <span>Account created successfully. Please sign in with your credentials.</span>
+            </div>
+            <CopytradeButton
+              id="login-enrolled-copytrade-btn"
+              size="sm"
+              fullWidth
+            />
           </div>
         )}
 
