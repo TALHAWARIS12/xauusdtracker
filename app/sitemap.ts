@@ -36,6 +36,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   const legalRoutes: MetadataRoute.Sitemap = [
     {
+      url: `${SITE_URL}/company`,
+      lastModified: new Date("2026-12-16T00:00:00.000Z"),
+      changeFrequency: "monthly",
+      priority: 0.5,
+    },
+    {
       url: `${SITE_URL}/terms`,
       lastModified: legalUpdated,
       changeFrequency: "monthly",

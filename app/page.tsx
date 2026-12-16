@@ -11,7 +11,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { auth } from "@/auth";
-import { getSubscriptionStatus } from "@/lib/subscription";
+import { getUserSubscription } from "@/lib/subscription";
 import { PricingMatrix } from "@/components/pricing/PricingMatrix";
 import { HomeSpotWidget } from "@/components/market/HomeSpotWidget";
 import { ReviewsAndProfitWall } from "@/components/community/ReviewsAndProfitWall";
@@ -19,6 +19,7 @@ import { buildPublicMetadata, PUBLIC_ROUTE_SEO } from "@/lib/seo";
 import { buildHomePageSchema } from "@/lib/schema";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { SEO_GUIDES } from "@/lib/guides";
+import { COMPANY_INFO } from "@/lib/company";
 
 export const metadata: Metadata = buildPublicMetadata(PUBLIC_ROUTE_SEO.home);
 
@@ -30,7 +31,8 @@ export default async function HomePage() {
     session = await auth();
   } catch {}
 
-  const isSubscribed = await getSubscriptionStatus(session?.user?.id);
+  const subInfo = await getUserSubscription(session?.user?.id);
+  const isSubscribed = subInfo.isSubscribed;
 
   return (
     <div className="flex-1 space-y-20 pb-16">
@@ -96,6 +98,13 @@ export default async function HomePage() {
               <CheckCircle2 className="h-4 w-4 text-bull-400" />
               Zero Delayed Broker Jargon
             </span>
+            <Link
+              href="/company"
+              className="flex items-center gap-1.5 text-slate-400 hover:text-gold-300 transition"
+            >
+              <ShieldCheck className="h-4 w-4 text-gold-300" />
+              Operated by {COMPANY_INFO.legalName} (USA)
+            </Link>
           </div>
         </div>
       </section>
@@ -186,7 +195,12 @@ export default async function HomePage() {
           </p>
         </div>
 
-        <PricingMatrix isSubscribed={isSubscribed} hasSectionHeading />
+        <PricingMatrix
+          isSubscribed={isSubscribed}
+          isExpired={subInfo.isExpired}
+          activePlanId={subInfo.planId}
+          hasSectionHeading
+        />
       </section>
 
       {/* VERIFIED TRADER REVIEWS & COMMUNITY PROFIT WALL */}

@@ -1,5 +1,6 @@
 import { PRICING_PLANS } from "@/lib/plan-config";
 import { PUBLIC_ROUTE_SEO, SITE_NAME, SITE_URL } from "@/lib/seo";
+import { COMPANY_INFO } from "@/lib/company";
 import type { SeoGuide } from "@/lib/guides";
 
 /* ----------------------------- Base Types ------------------------------ */
@@ -86,6 +87,7 @@ export function buildGlobalGraphSchema(): JsonLdDocument {
         "@type": "Organization",
         "@id": `${SITE_URL}/#organization`,
         name: SITE_NAME,
+        legalName: COMPANY_INFO.legalName,
         url: `${SITE_URL}/`,
         logo: {
           "@type": "ImageObject",
@@ -93,12 +95,20 @@ export function buildGlobalGraphSchema(): JsonLdDocument {
           width: 1200,
           height: 630,
         },
-        email: "Support@xauusdtracker.com",
+        email: COMPANY_INFO.supportEmail,
+        address: {
+          "@type": "PostalAddress",
+          streetAddress: COMPANY_INFO.address.street,
+          addressLocality: COMPANY_INFO.address.city,
+          addressRegion: COMPANY_INFO.address.state,
+          postalCode: COMPANY_INFO.address.postalCode,
+          addressCountry: COMPANY_INFO.address.countryCode,
+        },
         contactPoint: [
           {
             "@type": "ContactPoint",
             contactType: "customer support",
-            email: "Support@xauusdtracker.com",
+            email: COMPANY_INFO.supportEmail,
             availableLanguage: ["English"],
           },
         ],

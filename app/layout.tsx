@@ -6,7 +6,7 @@ import { Footer } from "@/components/layout/Footer";
 import { SupportWidget } from "@/components/support/SupportWidget";
 import { VisitorTracker } from "@/components/analytics/VisitorTracker";
 import { auth } from "@/auth";
-import { getSubscriptionStatus } from "@/lib/subscription";
+import { getUserSubscription } from "@/lib/subscription";
 import { DEFAULT_OG_IMAGE, PUBLIC_ROUTE_SEO, SITE_NAME, SITE_URL } from "@/lib/seo";
 import { buildGlobalGraphSchema } from "@/lib/schema";
 import { JsonLd } from "@/components/seo/JsonLd";
@@ -95,7 +95,7 @@ export default async function RootLayout({
     session = await auth();
   } catch {}
 
-  const isPro = await getSubscriptionStatus(session?.user?.id);
+  const subInfo = await getUserSubscription(session?.user?.id);
 
   return (
     <html
@@ -106,7 +106,12 @@ export default async function RootLayout({
         <JsonLd id="schema-global" data={globalSchema} />
       </head>
       <body className="flex min-h-screen flex-col">
-        <Header session={session} isPro={isPro} />
+        <Header
+          session={session}
+          isPro={subInfo.isSubscribed}
+          isExpired={subInfo.isExpired}
+          renewPlanId={subInfo.previousPlanId}
+        />
         <main className="flex flex-1 flex-col">{children}</main>
         <Footer />
         <SupportWidget />

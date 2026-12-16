@@ -10,6 +10,9 @@ interface OrderBookDepthProps {
   rows: DepthRow[];
   currentPrice: number;
   isSubscribed: boolean;
+  isExpired?: boolean;
+  expiredDateLabel?: string | null;
+  renewHref?: string;
   orderBook?: LiveOrderBook | null;
 }
 
@@ -17,6 +20,9 @@ export function OrderBookDepth({
   rows,
   currentPrice,
   isSubscribed,
+  isExpired = false,
+  expiredDateLabel = null,
+  renewHref = "/pricing",
   orderBook,
 }: OrderBookDepthProps) {
   const [viewTab, setViewTab] = useState<"book" | "clusters">("book");
@@ -140,8 +146,12 @@ export function OrderBookDepth({
           {!isSubscribed && (
             <div className="pt-2 text-center border-t border-white/[0.06]">
               <span className="text-[11px] text-slate-400 flex items-center justify-center gap-1">
-                <Lock className="h-3 w-3 text-gold-300" />
-                <span>Showing Top 3 Levels · Upgrade to Pro for Full 10-Level Depth</span>
+                <Lock className={`h-3 w-3 ${isExpired ? "text-bear-300" : "text-gold-300"}`} />
+                <span>
+                  {isExpired
+                    ? "Subscription Expired · Renew Pro to Restore Full 10-Level Depth"
+                    : "Showing Top 3 Levels · Upgrade to Pro for Full 10-Level Depth"}
+                </span>
               </span>
             </div>
           )}
@@ -188,10 +198,19 @@ export function OrderBookDepth({
       {/* Paywall Overlay if in Clusters tab and unsubscribed */}
       {viewTab === "clusters" && !isSubscribed && (
         <PaywallGateOverlay
-          heading="Unlock Full Institutional Clusters"
-          subtext="Subscribe to reveal exact algorithmic Fibonacci target levels and stop-hunt pools."
-          buttonText="Choose Your Plan"
-          pricingHref="/pricing"
+          isExpired={isExpired}
+          heading={
+            isExpired
+              ? "Subscription Expired — Renew to Restore Clusters"
+              : "Unlock Full Institutional Clusters"
+          }
+          subtext={
+            isExpired
+              ? `Your Pro subscription expired${expiredDateLabel ? ` on ${expiredDateLabel}` : ""}. Complete renewal payment to unlock Fibonacci targets and stop-hunt pools.`
+              : "Subscribe to reveal exact algorithmic Fibonacci target levels and stop-hunt pools."
+          }
+          buttonText={isExpired ? "Pay & Renew Now" : "Choose Your Plan"}
+          pricingHref={isExpired ? renewHref : "/pricing"}
         />
       )}
     </section>

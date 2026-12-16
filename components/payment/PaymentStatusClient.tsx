@@ -13,6 +13,7 @@ import {
   Layers,
   Sparkles,
 } from "lucide-react";
+import { COMPANY_INFO } from "@/lib/company";
 
 interface PaymentStatusClientProps {
   initialOrderId?: string | null;
@@ -227,6 +228,12 @@ export function PaymentStatusClient({
                 <span className="inline-flex items-center gap-1 text-bull-300 font-bold">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   PRO ACTIVE
+                </span>
+              </div>
+              <div className="flex justify-between items-center text-slate-400 pt-2 border-t border-white/[0.06]">
+                <span>Merchant Entity:</span>
+                <span className="text-slate-300 text-right">
+                  {COMPANY_INFO.legalName} · {COMPANY_INFO.address.city}, {COMPANY_INFO.address.state} {COMPANY_INFO.address.postalCode}
                 </span>
               </div>
             </div>

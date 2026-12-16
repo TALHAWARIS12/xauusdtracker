@@ -18,14 +18,20 @@ import {
   ExternalLink,
   Send,
   Clock,
+  Building2,
 } from "lucide-react";
 import { PRICING_PLANS, getPlanById, PlanTier } from "@/lib/plan-config";
+import { COMPANY_INFO } from "@/lib/company";
 
 interface CheckoutClientProps {
   initialPlanId?: string;
   userEmail?: string | null;
   currentPlanId?: string | null;
   isSubscribed?: boolean;
+  isExpired?: boolean;
+  previousPlanName?: string | null;
+  expiredAt?: string | null;
+  daysExpired?: number | null;
 }
 
 type PaymentOption = "mpesa" | "crypto";
@@ -78,6 +84,11 @@ interface PaybillSubmissionResult {
 export function CheckoutClient({
   initialPlanId = "monthly",
   userEmail,
+  isSubscribed = false,
+  isExpired = false,
+  previousPlanName = null,
+  expiredAt = null,
+  daysExpired = null,
 }: CheckoutClientProps) {
   const [selectedPlanId, setSelectedPlanId] = useState<string>(initialPlanId);
   const [activePaymentMethod, setActivePaymentMethod] =
@@ -266,17 +277,51 @@ export function CheckoutClient({
   };
 
   const proofLinks = buildSupportProofLinks(submittedPaybill);
+  const formattedExpiredDate = expiredAt
+    ? new Date(expiredAt).toLocaleDateString("en-US", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      })
+    : null;
 
   return (
     <div className="container-app py-8 max-w-5xl space-y-6">
+      {/* Expired Subscription Renewal Alert */}
+      {isExpired && !isSubscribed && (
+        <div
+          id="checkout-expired-renewal-banner"
+          role="alert"
+          className="rounded-2xl border border-bear-400/45 bg-gradient-to-r from-bear-500/15 via-ink-900 to-gold-500/10 p-4 sm:p-5 flex items-start gap-3"
+        >
+          <AlertTriangle className="h-5 w-5 text-bear-300 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="text-sm font-bold text-white">
+              Subscription Renewal Required
+              {formattedExpiredDate ? ` · Expired on ${formattedExpiredDate}` : ""}
+            </p>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Your previous <strong className="text-white">{previousPlanName || "Pro"}</strong>{" "}
+              access was automatically revoked when your billing cycle ended
+              {daysExpired ? ` (${daysExpired} day${daysExpired === 1 ? "" : "s"} ago)` : ""}.
+              Complete payment below via M-Pesa Paybill ({PAYBILL_NUMBER}) or Crypto to restore full Pro access immediately.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Title */}
       <div className="text-center space-y-2">
         <span className="badge-pro flex items-center gap-1.5 w-fit mx-auto">
           <Zap className="h-3.5 w-3.5 text-gold-300" />
-          SECURE CHECKOUT · M-PESA PAYBILL &amp; CRYPTO
+          {isExpired && !isSubscribed
+            ? "RENEWAL CHECKOUT · M-PESA PAYBILL & CRYPTO"
+            : "SECURE CHECKOUT · M-PESA PAYBILL & CRYPTO"}
         </span>
         <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
-          Complete Your Pro Subscription
+          {isExpired && !isSubscribed
+            ? "Renew Your Pro Subscription"
+            : "Complete Your Pro Subscription"}
         </h1>
         <p className="text-xs sm:text-sm text-slate-400 max-w-xl mx-auto">
           Pay via M-Pesa Paybill (<strong className="text-white">985050</strong>) &amp; send proof to support for activation, or pay instantly with 200+ Cryptocurrencies (NOWPayments).
@@ -889,6 +934,24 @@ export function CheckoutClient({
                 Crypto activates automatically on confirmation. M-Pesa Paybill (<strong className="text-slate-200">{PAYBILL_NUMBER}</strong>) activates promptly once you send your proof to{" "}
                 <strong className="text-slate-200">{SUPPORT_EMAIL}</strong>.
               </p>
+            </div>
+
+            <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 text-[11px] text-slate-400 space-y-1">
+              <div className="flex items-center gap-1.5 text-slate-300 font-semibold">
+                <Building2 className="h-3.5 w-3.5 text-gold-300" />
+                <span>Merchant &amp; Legal Entity</span>
+              </div>
+              <p className="leading-relaxed">
+                Operated by <strong className="text-slate-200">{COMPANY_INFO.legalName}</strong> ({COMPANY_INFO.jurisdiction}).
+                <br />
+                {COMPANY_INFO.address.full}
+              </p>
+              <Link
+                href="/company"
+                className="text-gold-300 hover:text-gold-200 underline inline-block pt-0.5"
+              >
+                View Company Details &amp; Legal Notice →
+              </Link>
             </div>
 
             <div className="pt-0.5">

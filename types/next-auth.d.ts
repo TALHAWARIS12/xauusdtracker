@@ -6,12 +6,16 @@ declare module "next-auth" {
     user: {
       id: string;
       role: "USER" | "ADMIN";
+      status?: "ACTIVE" | "SUSPENDED";
+      tokenVersion?: number;
     } & DefaultSession["user"];
   }
 
   interface User {
     id?: string;
     role?: "USER" | "ADMIN";
+    status?: "ACTIVE" | "SUSPENDED";
+    tokenVersion?: number;
   }
 }
 
@@ -19,5 +23,9 @@ declare module "next-auth/jwt" {
   interface JWT {
     id?: string;
     role?: "USER" | "ADMIN";
+    status?: "ACTIVE" | "SUSPENDED";
+    tokenVersion?: number;
+    lastVerifiedAt?: number;
+    revoked?: boolean;
   }
 }

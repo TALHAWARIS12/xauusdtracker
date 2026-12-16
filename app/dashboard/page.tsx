@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { auth } from "@/auth";
-import { getSubscriptionStatus } from "@/lib/subscription";
+import { getUserSubscription } from "@/lib/subscription";
 import { DashboardClient } from "@/components/dashboard/DashboardClient";
 import { NOINDEX_ROBOTS } from "@/lib/seo";
 import type { Metadata } from "next";
@@ -32,13 +32,21 @@ export default async function DashboardPage() {
     session = await auth();
   } catch {}
 
-  // Server-side database subscription check
-  const isSubscribed = await getSubscriptionStatus(session?.user?.id);
+  // Server-side database subscription check (also auto-revokes expired ACTIVE records)
+  const subInfo = await getUserSubscription(session?.user?.id);
 
   return (
     <Suspense fallback={<DashboardFallback />}>
       <DashboardClient
-        initialSubscribed={isSubscribed}
+        initialSubscribed={subInfo.isSubscribed}
+        initialExpired={subInfo.isExpired}
+        initialPlanName={subInfo.planName}
+        initialPreviousPlanId={subInfo.previousPlanId}
+        initialPeriodEnd={
+          subInfo.currentPeriodEnd ? subInfo.currentPeriodEnd.toISOString() : null
+        }
+        initialDaysExpired={subInfo.daysExpired}
+        initialDaysRemaining={subInfo.daysRemaining}
         userEmail={session?.user?.email}
         userId={session?.user?.id ?? null}
       />

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Shield, Lock } from "lucide-react";
+import { Building2, Shield, Lock } from "lucide-react";
+import { COMPANY_INFO } from "@/lib/company";
 import { buildPublicMetadata, PUBLIC_ROUTE_SEO } from "@/lib/seo";
 import { buildLegalPageSchema } from "@/lib/schema";
 import { JsonLd } from "@/components/seo/JsonLd";
@@ -16,7 +17,7 @@ const privacySchema = buildLegalPageSchema({
 
 export default function PrivacyPage() {
   return (
-    <div className="flex-1 bg-terminal-black text-xs font-mono p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto w-full space-y-6 select-none">
+    <div className="flex-1 bg-terminal-black text-xs font-mono p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto w-full space-y-6">
       <JsonLd id="schema-privacy" data={privacySchema} />
       <div className="bg-terminal-surface border border-terminal-border rounded-lg p-5 flex items-center gap-3.5">
         <div className="p-2.5 bg-terminal-card border border-terminal-gold/40 rounded-lg text-terminal-gold">
@@ -27,12 +28,33 @@ export default function PrivacyPage() {
             PRIVACY POLICY // DATA GOVERNANCE
           </h1>
           <p className="text-terminal-subtext text-xs mt-0.5">
-            XAUUSD Intelligence Platform Data Protection Standards
+            {COMPANY_INFO.legalName} ({COMPANY_INFO.brandName}) Data Protection Standards
           </p>
         </div>
       </div>
 
       <div className="bg-terminal-surface border border-terminal-border rounded-lg p-6 space-y-6 text-gray-300 leading-relaxed">
+        <section className="space-y-2 rounded-lg border border-terminal-gold/30 bg-terminal-card p-4">
+          <h2 className="text-white font-bold text-sm flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-terminal-gold" />
+            DATA CONTROLLER
+          </h2>
+          <p>
+            <strong className="text-white">{COMPANY_INFO.legalName}</strong> ({COMPANY_INFO.entityType}, {COMPANY_INFO.jurisdiction}) is the data controller responsible for personal data collected through {COMPANY_INFO.brandName} ({COMPANY_INFO.websiteHost}).
+          </p>
+          <p className="text-terminal-subtext">
+            Registered Address: <span className="text-white">{COMPANY_INFO.address.full}</span>
+            <br />
+            Privacy &amp; Support Desk:{" "}
+            <a
+              href={`mailto:${COMPANY_INFO.supportEmail}`}
+              className="text-terminal-gold underline"
+            >
+              {COMPANY_INFO.supportEmail}
+            </a>
+          </p>
+        </section>
+
         <section className="space-y-2">
           <h2 className="text-white font-bold text-sm">1. INFORMATION WE COLLECT</h2>
           <p>
@@ -41,7 +63,7 @@ export default function PrivacyPage() {
           <ul className="list-disc list-inside space-y-1 text-terminal-subtext">
             <li>Account identifier: Email address provided upon registration.</li>
             <li>Security passkey: Irreversible bcrypt-hashed password (salt rounds 10). Plaintext passwords are never logged or stored.</li>
-            <li>Subscription metadata: NOWPayments invoice and transaction identifiers, start and expiry dates, and blockchain confirmation status.</li>
+            <li>Subscription metadata: Payment gateway references (M-Pesa Paybill confirmation references and NOWPayments invoice identifiers), plan tier, start and expiry dates, and confirmation status.</li>
           </ul>
         </section>
 
@@ -51,29 +73,45 @@ export default function PrivacyPage() {
             2. PAYMENT DATA SECURITY
           </h2>
           <p>
-            All payment transactions are handled exclusively through our cryptocurrency payment gateway, NOWPayments. We never receive, store, or process private wallet keys or seed phrases on our infrastructure. All transactions occur on decentralized blockchains.
+            Cryptocurrency payments are processed through NOWPayments, and M-Pesa Paybill payments are verified using your submitted transaction reference. {COMPANY_INFO.legalName} never receives, stores, or processes private wallet keys, seed phrases, M-Pesa PINs, or raw credit card numbers on our infrastructure.
           </p>
         </section>
 
         <section className="space-y-2">
-          <h2 className="text-white font-bold text-sm">3. LOGGING & COOKIES</h2>
+          <h2 className="text-white font-bold text-sm">3. LOGGING &amp; COOKIES</h2>
           <p>
             We use encrypted session cookies strictly for authentication and route authorization (NextAuth JWT session tokens). We do not deploy third-party advertising cookies, cross-site trackers, or behavioral tracking scripts.
           </p>
         </section>
 
         <section className="space-y-2">
-          <h2 className="text-white font-bold text-sm">4. DATA RETENTION, COMPLAINTS & SUPPORT</h2>
+          <h2 className="text-white font-bold text-sm">4. DATA RETENTION, COMPLAINTS &amp; SUPPORT</h2>
           <p>
-            Account records are retained for the duration of your active subscription. You may submit complaints, questions, or request account deletion and removal of associated transaction records by contacting our support desk at <a href="https://mail.google.com/mail/?view=cm&fs=1&to=Support@xauusdtracker.com&su=Support%20%26%20Complaints" target="_blank" rel="noopener noreferrer" className="text-terminal-gold underline font-mono">Support@xauusdtracker.com</a>.
+            Account records are retained for the duration of your active account and as required for billing audit compliance. You may submit complaints, privacy requests, or request account deletion by contacting {COMPANY_INFO.legalName} at{" "}
+            <a
+              href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(COMPANY_INFO.supportEmail)}&su=Support%20%26%20Complaints`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-terminal-gold underline font-mono"
+            >
+              {COMPANY_INFO.supportEmail}
+            </a>{" "}
+            or by mail at {COMPANY_INFO.address.full}.
           </p>
         </section>
 
-        <div className="pt-4 border-t border-terminal-border flex justify-between items-center text-xs">
-          <span className="text-terminal-subtext">Effective: October 2026</span>
-          <Link href="/dashboard" className="text-terminal-gold hover:underline font-bold">
-            Return to Dashboard ›
-          </Link>
+        <div className="pt-4 border-t border-terminal-border flex flex-wrap justify-between items-center gap-3 text-xs">
+          <span className="text-terminal-subtext">
+            {COMPANY_INFO.legalName} · Effective: December 2026
+          </span>
+          <div className="flex items-center gap-4">
+            <Link href="/company" className="text-slate-300 hover:text-white underline">
+              Company Details
+            </Link>
+            <Link href="/dashboard" className="text-terminal-gold hover:underline font-bold">
+              Return to Dashboard ›
+            </Link>
+          </div>
         </div>
       </div>
     </div>

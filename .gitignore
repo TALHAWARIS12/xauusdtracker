@@ -33,3 +33,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# sensitive tax / IRS corporate documents (never commit EIN notices)
+*CP_575*
+*CP575*

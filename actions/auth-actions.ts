@@ -7,6 +7,11 @@ import { signIn, signOut } from "@/auth";
 import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
 import { resolveCountryCodeFromRequest } from "@/lib/analytics/geo-intelligence";
+import {
+  checkRateLimit,
+  extractClientIp,
+  RATE_LIMIT_PRESETS,
+} from "@/lib/security/rate-limit";
 
 const registerSchema = z
   .object({
@@ -166,9 +171,38 @@ export async function loginUser(
     return { error: "Both terminal email and password are required." };
   }
 
+  const normalizedEmail = email.trim().toLowerCase();
+
+  try {
+    const reqHeaders = await headers();
+    const ip = extractClientIp(reqHeaders);
+    const ipLimit = checkRateLimit(
+      `auth:login-ip:${ip}`,
+      RATE_LIMIT_PRESETS.AUTH_LOGIN
+    );
+    if (!ipLimit.allowed) {
+      return {
+        error: `Too many sign-in attempts. Please wait ${ipLimit.retryAfterSeconds} seconds and try again.`,
+      };
+    }
+  } catch {}
+
+  try {
+    // Check if account is explicitly suspended before attempting signIn so user gets accurate feedback
+    const existing = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+      select: { status: true },
+    });
+    if (existing && existing.status !== "ACTIVE") {
+      return {
+        error: "This account has been suspended. Please contact support for assistance.",
+      };
+    }
+  } catch {}
+
   try {
     const result = await signIn("credentials", {
-      email: email.trim().toLowerCase(),
+      email: normalizedEmail,
       password,
       redirect: false,
     });
@@ -223,6 +257,16 @@ export async function changePassword(
     return { error: "You must be signed in to change your password." };
   }
 
+  const pwLimit = checkRateLimit(
+    `auth:pw-change:${session.user.id}`,
+    RATE_LIMIT_PRESETS.AUTH_PASSWORD_CHANGE
+  );
+  if (!pwLimit.allowed) {
+    return {
+      error: `Too many password change attempts. Please wait ${pwLimit.retryAfterSeconds} seconds.`,
+    };
+  }
+
   const currentPassword = formData.get("currentPassword") as string;
   const newPassword = formData.get("newPassword") as string;
   const confirmNewPassword = formData.get("confirmNewPassword") as string;
@@ -231,8 +275,8 @@ export async function changePassword(
     return { error: "All password fields are required." };
   }
 
-  if (newPassword.length < 8) {
-    return { error: "New password must be at least 8 characters long." };
+  if (newPassword.length < 8 || newPassword.length > 72) {
+    return { error: "New password must be between 8 and 72 characters long." };
   }
 
   if (newPassword !== confirmNewPassword) {
@@ -247,6 +291,10 @@ export async function changePassword(
     return { error: "User record not found." };
   }
 
+  if (user.status !== "ACTIVE") {
+    return { error: "This account has been suspended." };
+  }
+
   const isValid = await bcrypt.compare(currentPassword, user.passwordHash);
   if (!isValid) {
     return { error: "Current password does not match our records." };
@@ -255,7 +303,10 @@ export async function changePassword(
   const newHash = await bcrypt.hash(newPassword, 10);
   await prisma.user.update({
     where: { id: session.user.id },
-    data: { passwordHash: newHash },
+    data: {
+      passwordHash: newHash,
+      tokenVersion: { increment: 1 },
+    },
   });
 
   return { success: true };

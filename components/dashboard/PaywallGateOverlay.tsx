@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Lock, Sparkles, ArrowRight } from "lucide-react";
+import { AlertTriangle, Lock, Sparkles, ArrowRight } from "lucide-react";
 
 interface PaywallGateOverlayProps {
   heading?: string;
@@ -10,6 +10,7 @@ interface PaywallGateOverlayProps {
   pricingHref?: string;
   className?: string;
   compact?: boolean;
+  isExpired?: boolean;
 }
 
 export function PaywallGateOverlay({
@@ -19,26 +20,40 @@ export function PaywallGateOverlay({
   pricingHref = "/pricing",
   className = "",
   compact = false,
+  isExpired = false,
 }: PaywallGateOverlayProps) {
   return (
     <div
       className={`absolute inset-0 z-30 flex items-center justify-center p-4 rounded-xl bg-ink-950/70 backdrop-blur-md transition-all duration-300 ${className}`}
     >
       <div
-        className={`w-full text-center space-y-4 rounded-2xl border border-gold-300/30 bg-gradient-to-b from-ink-900/95 to-ink-950/95 p-6 shadow-glow ${
-          compact ? "max-w-sm py-5" : "max-w-md py-8"
-        }`}
+        className={`w-full text-center space-y-4 rounded-2xl border bg-gradient-to-b from-ink-900/95 to-ink-950/95 p-6 shadow-glow ${
+          isExpired ? "border-bear-400/40" : "border-gold-300/30"
+        } ${compact ? "max-w-sm py-5" : "max-w-md py-8"}`}
       >
         {/* Glow badge icon */}
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-300/20 to-gold-500/10 border border-gold-300/40 text-gold-300 shadow-gold">
-          <Lock className="h-6 w-6" />
+        <div
+          className={`mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border ${
+            isExpired
+              ? "bg-gradient-to-br from-bear-500/20 to-gold-500/10 border-bear-400/40 text-bear-300"
+              : "bg-gradient-to-br from-gold-300/20 to-gold-500/10 border-gold-300/40 text-gold-300 shadow-gold"
+          }`}
+        >
+          {isExpired ? <AlertTriangle className="h-6 w-6" /> : <Lock className="h-6 w-6" />}
         </div>
 
         <div className="space-y-2">
-          <span className="badge-pro">
-            <Sparkles className="h-3 w-3" />
-            PRO FEATURE
-          </span>
+          {isExpired ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-bear-400/40 bg-bear-500/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-bear-300">
+              <Lock className="h-3 w-3" />
+              SUBSCRIPTION EXPIRED
+            </span>
+          ) : (
+            <span className="badge-pro">
+              <Sparkles className="h-3 w-3" />
+              PRO FEATURE
+            </span>
+          )}
           <h3 className="font-display text-lg font-bold text-white tracking-tight leading-snug">
             {heading}
           </h3>

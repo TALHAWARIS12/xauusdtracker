@@ -6,14 +6,67 @@ const { auth } = NextAuth(authConfig);
 
 export default auth((req) => {
   const { pathname } = req.nextUrl;
-  const isLoggedIn = !!req.auth;
-  const userRole = req.auth?.user?.role;
+  const sessionUser = req.auth?.user;
+  const isLoggedIn = Boolean(sessionUser?.id);
+  const userRole = sessionUser?.role;
+  const userStatus = sessionUser?.status ?? "ACTIVE";
 
-  // Protect /admin route: user must be authenticated and have ADMIN role
+  // Protect /api/admin/* routes with strict JSON responses (never HTML redirect)
+  // Note: Every /api/admin/* route handler ALSO independently enforces DB-backed RBAC via requireAdmin().
+  if (pathname.startsWith("/api/admin")) {
+    if (!isLoggedIn) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Unauthorized: Administrative authentication is required.",
+          code: "UNAUTHENTICATED",
+        },
+        {
+          status: 401,
+          headers: { "Cache-Control": "no-store" },
+        }
+      );
+    }
+
+    if (userStatus !== "ACTIVE") {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Forbidden: Account is suspended.",
+          code: "ACCOUNT_SUSPENDED",
+        },
+        {
+          status: 403,
+          headers: { "Cache-Control": "no-store" },
+        }
+      );
+    }
+
+    if (userRole !== "ADMIN") {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Forbidden: Administrative privileges required.",
+          code: "FORBIDDEN",
+        },
+        {
+          status: 403,
+          headers: { "Cache-Control": "no-store" },
+        }
+      );
+    }
+  }
+
+  // Protect /admin page routes: user must be authenticated, active, and have ADMIN role
   if (pathname.startsWith("/admin")) {
     if (!isLoggedIn) {
       const loginUrl = new URL("/login", req.url);
-      loginUrl.searchParams.set("callbackUrl", "/admin");
+      loginUrl.searchParams.set("callbackUrl", pathname);
+      return NextResponse.redirect(loginUrl);
+    }
+    if (userStatus !== "ACTIVE") {
+      const loginUrl = new URL("/login", req.url);
+      loginUrl.searchParams.set("error", "suspended");
       return NextResponse.redirect(loginUrl);
     }
     if (userRole !== "ADMIN") {
@@ -21,11 +74,16 @@ export default auth((req) => {
     }
   }
 
-  // Protect /account route: user must be authenticated
+  // Protect /account route: user must be authenticated and active
   if (pathname.startsWith("/account")) {
     if (!isLoggedIn) {
       const loginUrl = new URL("/login", req.url);
-      loginUrl.searchParams.set("callbackUrl", "/account");
+      loginUrl.searchParams.set("callbackUrl", pathname);
+      return NextResponse.redirect(loginUrl);
+    }
+    if (userStatus !== "ACTIVE") {
+      const loginUrl = new URL("/login", req.url);
+      loginUrl.searchParams.set("error", "suspended");
       return NextResponse.redirect(loginUrl);
     }
   }
@@ -34,5 +92,5 @@ export default auth((req) => {
 });
 
 export const config = {
-  matcher: ["/admin/:path*", "/account/:path*"],
+  matcher: ["/admin/:path*", "/account/:path*", "/api/admin/:path*"],
 };

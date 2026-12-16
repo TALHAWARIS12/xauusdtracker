@@ -11,6 +11,8 @@ import { CopytradeButton } from "@/components/broker/CopytradeButton";
 function LoginForm() {
   const searchParams = useSearchParams();
   const enrolled = searchParams.get("enrolled") === "true";
+  const suspended = searchParams.get("error") === "suspended";
+  const sessionExpired = searchParams.get("error") === "session_expired";
   const callbackUrl = searchParams.get("callbackUrl") || "";
   const [showPassword, setShowPassword] = useState(false);
 
@@ -52,6 +54,20 @@ function LoginForm() {
               size="sm"
               fullWidth
             />
+          </div>
+        )}
+
+        {/* Suspended or Expired Session Notice */}
+        {suspended && !state?.error && (
+          <div className="mb-6 p-3.5 bg-bear-500/10 border border-bear-500/30 rounded-xl flex items-start gap-3 text-xs text-bear-300">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-bear-400" />
+            <span>Your account has been suspended. Please contact support for assistance.</span>
+          </div>
+        )}
+        {sessionExpired && !state?.error && (
+          <div className="mb-6 p-3.5 bg-gold-500/10 border border-gold-500/30 rounded-xl flex items-start gap-3 text-xs text-gold-200">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-gold-400" />
+            <span>Your administrative session expired or was revoked. Please sign in again.</span>
           </div>
         )}
 

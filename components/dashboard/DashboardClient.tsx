@@ -1,13 +1,22 @@
 "use client";
 
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { CandlestickChart, Crown, Lock, Sparkles, Shield, EyeOff } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CandlestickChart,
+  Clock,
+  CreditCard,
+  Crown,
+  Lock,
+  Sparkles,
+  Shield,
+} from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useMarketData } from "@/hooks/useMarketData";
 import { deriveTerminalModel } from "@/lib/market/terminal-model";
-import { aggregateCandles } from "@/lib/market/historical";
 import { evaluateTradeSetup } from "@/lib/market/setup-engine";
 import { evaluateMarketContext } from "@/lib/market/indicators";
 import { GoldSpotCard } from "@/components/market/GoldSpotCard";
@@ -18,7 +27,7 @@ import { RiskRewardCalculator } from "@/components/dashboard/RiskRewardCalculato
 import { MarketPressureCards } from "@/components/dashboard/MarketPressureCards";
 import { PositionFlowTable } from "@/components/dashboard/PositionFlowTable";
 import { PaymentSuccessModal } from "@/components/dashboard/PaymentSuccessModal";
-import { PaywallGateOverlay } from "@/components/dashboard/PaywallGateOverlay";
+import { SubscriptionExpiredModal } from "@/components/dashboard/SubscriptionExpiredModal";
 import { CopytradeBanner } from "@/components/broker/CopytradeButton";
 import { OnboardingTour } from "@/components/onboarding/OnboardingTour";
 import type { OnboardingLiveSnapshot } from "@/components/onboarding/OnboardingStepContent";
@@ -35,6 +44,12 @@ const TradingChart = dynamic(() => import("@/components/dashboard/TradingChart")
 
 interface DashboardClientProps {
   initialSubscribed: boolean;
+  initialExpired?: boolean;
+  initialPlanName?: string | null;
+  initialPreviousPlanId?: string | null;
+  initialPeriodEnd?: string | null;
+  initialDaysExpired?: number | null;
+  initialDaysRemaining?: number | null;
   userEmail?: string | null;
   userId?: string | null;
 }
@@ -48,16 +63,142 @@ const SESSION_LABELS: Record<"ASIAN" | "LONDON" | "NEW_YORK" | "LONDON_NY_OVERLA
   LONDON_NY_OVERLAP: "London / New York Overlap",
 };
 
-export function DashboardClient({ initialSubscribed, userEmail, userId = null }: DashboardClientProps) {
+const EXPIRED_MODAL_DISMISS_KEY = "xauusd_expired_modal_dismissed_v1";
+
+function formatShortDate(iso?: string | null): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export function DashboardClient({
+  initialSubscribed,
+  initialExpired = false,
+  initialPlanName = null,
+  initialPreviousPlanId = null,
+  initialPeriodEnd = null,
+  initialDaysExpired = null,
+  initialDaysRemaining = null,
+  userEmail,
+  userId = null,
+}: DashboardClientProps) {
   const searchParams = useSearchParams();
   const paymentParam = searchParams.get("payment");
 
-  // Subscription state strictly initialized from database
-  const isSubscribed = initialSubscribed;
+  // Subscription state initialized strictly from database and kept fresh in real time
+  const [isSubscribed, setIsSubscribed] = useState<boolean>(initialSubscribed);
+  const [isExpired, setIsExpired] = useState<boolean>(initialExpired);
+  const [planName, setPlanName] = useState<string | null>(initialPlanName);
+  const [previousPlanId, setPreviousPlanId] = useState<string | null>(
+    initialPreviousPlanId
+  );
+  const [periodEndIso, setPeriodEndIso] = useState<string | null>(initialPeriodEnd);
+  const [daysExpired, setDaysExpired] = useState<number | null>(initialDaysExpired);
+  const [daysRemaining, setDaysRemaining] = useState<number | null>(
+    initialDaysRemaining
+  );
+
   const [showSuccessModal, setShowSuccessModal] = useState<boolean>(false);
+  const [showExpiredModal, setShowExpiredModal] = useState<boolean>(false);
   const [timeframe, setTimeframe] = useState<TimeframeOption>("1M");
 
   const market = useMarketData(timeframe);
+
+  const expiredDateLabel = useMemo(() => formatShortDate(periodEndIso), [periodEndIso]);
+  const renewPlanKey = previousPlanId === "yearly" ? "yearly" : "monthly";
+  const renewHref = `/checkout?plan=${renewPlanKey}&renew=1`;
+
+  // Sync live subscription status from database (catches real-time expiration even if tab stays open)
+  const refreshSubscriptionStatus = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const res = await fetch("/api/subscription/status", {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data.authenticated) return;
+
+      const wasSubscribed = isSubscribed;
+      setIsSubscribed(Boolean(data.isSubscribed));
+      setIsExpired(Boolean(data.isExpired));
+      setPlanName(data.planName ?? null);
+      setPreviousPlanId(data.previousPlanId ?? null);
+      setPeriodEndIso(data.currentPeriodEnd ?? null);
+      setDaysExpired(data.daysExpired ?? null);
+      setDaysRemaining(data.daysRemaining ?? null);
+
+      // If their subscription just expired live during this session, immediately alert them!
+      if (wasSubscribed && !data.isSubscribed && data.isExpired) {
+        setShowExpiredModal(true);
+      }
+    } catch {
+      // Network hiccup: keep current verified state
+    }
+  }, [userId, isSubscribed]);
+
+  // Show expired modal once per browser session when landing on dashboard with an expired subscription
+  useEffect(() => {
+    if (!isSubscribed && isExpired && paymentParam !== "success") {
+      try {
+        const dismissedKey = `${EXPIRED_MODAL_DISMISS_KEY}:${userId || "anon"}:${periodEndIso || ""}`;
+        const alreadyDismissed =
+          typeof window !== "undefined" &&
+          window.sessionStorage.getItem(dismissedKey) === "1";
+        if (!alreadyDismissed) {
+          setShowExpiredModal(true);
+        }
+      } catch {
+        setShowExpiredModal(true);
+      }
+    }
+  }, [isSubscribed, isExpired, paymentParam, userId, periodEndIso]);
+
+  const handleDismissExpiredModal = () => {
+    setShowExpiredModal(false);
+    try {
+      const dismissedKey = `${EXPIRED_MODAL_DISMISS_KEY}:${userId || "anon"}:${periodEndIso || ""}`;
+      if (typeof window !== "undefined") {
+        window.sessionStorage.setItem(dismissedKey, "1");
+      }
+    } catch {}
+  };
+
+  // Re-verify subscription when tab regains focus, every 5 minutes, and right at expiry timestamp
+  useEffect(() => {
+    if (!userId) return;
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        refreshSubscriptionStatus();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    const pollInterval = window.setInterval(refreshSubscriptionStatus, 5 * 60 * 1000);
+
+    let expiryTimeout: number | undefined;
+    if (isSubscribed && periodEndIso) {
+      const msUntilExpiry = new Date(periodEndIso).getTime() - Date.now();
+      if (msUntilExpiry > 0 && msUntilExpiry < 24 * 60 * 60 * 1000) {
+        expiryTimeout = window.setTimeout(
+          refreshSubscriptionStatus,
+          msUntilExpiry + 1500
+        );
+      }
+    }
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(pollInterval);
+      if (expiryTimeout) window.clearTimeout(expiryTimeout);
+    };
+  }, [userId, isSubscribed, periodEndIso, refreshSubscriptionStatus]);
 
   // Clean up any stale test cookies/storage and handle payment success redirect modal
   useEffect(() => {
@@ -137,49 +278,129 @@ export function DashboardClient({ initialSubscribed, userEmail, userId = null }:
   return (
     <div className="container-app py-8 space-y-8">
       <h1 className="sr-only">Live XAU/USD Gold Market Dashboard</h1>
-      {/* Paywall status & upgrade banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
-        <div className="flex items-center gap-3">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-              isSubscribed
-                ? "bg-gradient-to-r from-gold-300/20 to-gold-500/10 text-gold-200 border border-gold-300/30"
-                : "bg-bear-400/10 text-bear-300 border border-bear-400/30"
-            }`}
-          >
-            {isSubscribed ? <Crown className="h-3.5 w-3.5 text-gold-300" /> : <Lock className="h-3.5 w-3.5 text-bear-300" />}
-            {isSubscribed ? "PRO ACTIVE (ALL FEATURES UNLOCKED)" : "FREEMIUM PREVIEW (GATED VIEW)"}
-          </span>
-          <span className="text-xs text-slate-400 hidden md:inline">
-            {isSubscribed
-              ? "Viewing unthrottled real-time order books, signals & depth charts."
-              : "Detailed order book depth, liquidation pools and signals are locked. Subscribe to unlock full clearance."}
-          </span>
-        </div>
 
-        {/* Action button */}
-        {isSubscribed ? (
-          <Link
-            href="/account"
-            className="btn-secondary text-xs py-1.5 px-3 self-start sm:self-auto flex items-center gap-1.5"
-            title="Manage your subscription and billing details"
-            id="manage-sub-btn"
-          >
-            <Shield className="h-3.5 w-3.5 text-gold-300" />
-            <span>Manage Clearance</span>
-          </Link>
-        ) : (
-          <Link
-            href="/pricing"
-            className="btn-primary text-xs py-1.5 px-3.5 self-start sm:self-auto shadow-gold flex items-center gap-1.5"
-            title="Unlock unthrottled market intelligence and signals"
-            id="dashboard-unlock-pro-btn"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Unlock Pro Clearance</span>
-          </Link>
-        )}
-      </div>
+      {/* Subscription Status / Expired Renewal Banner */}
+      {!isSubscribed && isExpired ? (
+        <div
+          id="dashboard-subscription-expired-banner"
+          role="alert"
+          className="rounded-2xl border border-bear-400/45 bg-gradient-to-r from-bear-500/15 via-ink-900/95 to-gold-500/10 p-5 shadow-[0_0_30px_rgba(248,113,113,0.12)] flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-bear-400/40 bg-bear-500/15 text-bear-300">
+              <AlertTriangle className="h-5 w-5" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-bear-400/40 bg-bear-500/20 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-bear-200">
+                  <Lock className="h-3 w-3" />
+                  SUBSCRIPTION EXPIRED · ACCESS REVOKED
+                </span>
+                {expiredDateLabel && (
+                  <span className="text-[11px] font-mono text-bear-300">
+                    Expired on {expiredDateLabel}
+                    {daysExpired ? ` (${daysExpired}d ago)` : ""}
+                  </span>
+                )}
+              </div>
+              <p className="text-sm font-semibold text-white">
+                Your {planName || "Pro"} subscription has ended. Please pay to renew and restore full Pro access.
+              </p>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Real-time L2 order book depth, algorithmic liquidity pools, Fibonacci targets, and trade signals are locked until renewal payment is completed via M-Pesa Paybill (985050) or Crypto.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Link
+              href={renewHref}
+              className="btn-primary text-xs py-2.5 px-4 font-bold shadow-gold flex items-center gap-1.5"
+              id="dashboard-renew-now-btn"
+            >
+              <CreditCard className="h-4 w-4" />
+              <span>Pay &amp; Renew Pro Now</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            <Link
+              href="/pricing"
+              className="btn-secondary text-xs py-2.5 px-3.5 font-semibold"
+              id="dashboard-expired-view-plans-btn"
+            >
+              View Plans
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                isSubscribed
+                  ? "bg-gradient-to-r from-gold-300/20 to-gold-500/10 text-gold-200 border border-gold-300/30"
+                  : "bg-bear-400/10 text-bear-300 border border-bear-400/30"
+              }`}
+            >
+              {isSubscribed ? (
+                <Crown className="h-3.5 w-3.5 text-gold-300" />
+              ) : (
+                <Lock className="h-3.5 w-3.5 text-bear-300" />
+              )}
+              {isSubscribed
+                ? "PRO ACTIVE (ALL FEATURES UNLOCKED)"
+                : "FREEMIUM PREVIEW (GATED VIEW)"}
+            </span>
+            {isSubscribed && daysRemaining !== null && daysRemaining <= 3 ? (
+              <span className="inline-flex items-center gap-1.5 text-xs text-gold-300 font-medium">
+                <Clock className="h-3.5 w-3.5" />
+                Expires in {daysRemaining} day{daysRemaining === 1 ? "" : "s"}
+                {expiredDateLabel ? ` (${expiredDateLabel})` : ""} — renew early to avoid interruption.
+              </span>
+            ) : (
+              <span className="text-xs text-slate-400 hidden md:inline">
+                {isSubscribed
+                  ? "Viewing unthrottled real-time order books, signals & depth charts."
+                  : "Detailed order book depth, liquidation pools and signals are locked. Subscribe to unlock full clearance."}
+              </span>
+            )}
+          </div>
+
+          {/* Action button */}
+          {isSubscribed ? (
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              {daysRemaining !== null && daysRemaining <= 3 && (
+                <Link
+                  href={renewHref}
+                  className="btn-primary text-xs py-1.5 px-3 shadow-gold flex items-center gap-1.5"
+                  id="dashboard-renew-early-btn"
+                >
+                  <CreditCard className="h-3.5 w-3.5" />
+                  <span>Renew Early</span>
+                </Link>
+              )}
+              <Link
+                href="/account"
+                className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5"
+                title="Manage your subscription and billing details"
+                id="manage-sub-btn"
+              >
+                <Shield className="h-3.5 w-3.5 text-gold-300" />
+                <span>Manage Clearance</span>
+              </Link>
+            </div>
+          ) : (
+            <Link
+              href="/pricing"
+              className="btn-primary text-xs py-1.5 px-3.5 self-start sm:self-auto shadow-gold flex items-center gap-1.5"
+              title="Unlock unthrottled market intelligence and signals"
+              id="dashboard-unlock-pro-btn"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Unlock Pro Clearance</span>
+            </Link>
+          )}
+        </div>
+      )}
 
       {/* Official Partner Broker Copytrade Banner (visible to all users, including paid Pro members) */}
       <CopytradeBanner
@@ -254,16 +475,30 @@ export function DashboardClient({ initialSubscribed, userEmail, userId = null }:
 
           <div className="relative h-[420px] lg:h-[480px] p-2">
             <TradingChart candles={activeCandles} lines={lines} timeframe={timeframe} />
-            {/* Free Mode Subtle Micro-Chart Paywall overlay */}
+            {/* Free / Expired Mode Subtle Micro-Chart Paywall overlay */}
             {!isSubscribed && (
               <div className="absolute bottom-4 right-4 z-20">
-                <div className="rounded-xl border border-gold-300/30 bg-ink-950/85 p-3.5 backdrop-blur-md shadow-glow max-w-xs space-y-1.5 text-xs">
-                  <span className="font-semibold text-gold-300 flex items-center gap-1.5">
-                    <Crown className="h-3.5 w-3.5" />
-                    Proprietary Target Lines
+                <div
+                  className={`rounded-xl border bg-ink-950/85 p-3.5 backdrop-blur-md shadow-glow max-w-xs space-y-1.5 text-xs ${
+                    isExpired ? "border-bear-400/40" : "border-gold-300/30"
+                  }`}
+                >
+                  <span
+                    className={`font-semibold flex items-center gap-1.5 ${
+                      isExpired ? "text-bear-300" : "text-gold-300"
+                    }`}
+                  >
+                    {isExpired ? (
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                    ) : (
+                      <Crown className="h-3.5 w-3.5" />
+                    )}
+                    {isExpired ? "Target Lines Paused (Expired)" : "Proprietary Target Lines"}
                   </span>
                   <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Fibonacci 0.618 expansions & institutional stop hunts are hidden on the free plan.
+                    {isExpired
+                      ? "Your Pro plan expired. Renew payment to restore Fibonacci 0.618 expansions and stop-hunt lines."
+                      : "Fibonacci 0.618 expansions & institutional stop hunts are hidden on the free plan."}
                   </p>
                 </div>
               </div>
@@ -277,13 +512,22 @@ export function DashboardClient({ initialSubscribed, userEmail, userId = null }:
             rows={model.depth}
             currentPrice={market.currentPrice}
             isSubscribed={isSubscribed}
+            isExpired={isExpired}
+            expiredDateLabel={expiredDateLabel}
+            renewHref={renewHref}
             orderBook={market.orderBook}
           />
         </div>
       </div>
 
       {/* Rule-Based Trade Setup Signals */}
-      <TradeSetupCard evaluation={setupEvaluation} isSubscribed={isSubscribed} />
+      <TradeSetupCard
+        evaluation={setupEvaluation}
+        isSubscribed={isSubscribed}
+        isExpired={isExpired}
+        expiredDateLabel={expiredDateLabel}
+        renewHref={renewHref}
+      />
 
       {/* Risk / Reward & Position Sizing Calculator */}
       <RiskRewardCalculator currentPrice={market.currentPrice} />
@@ -292,6 +536,8 @@ export function DashboardClient({ initialSubscribed, userEmail, userId = null }:
       <PositionFlowTable
         rows={model.positions}
         isSubscribed={isSubscribed}
+        isExpired={isExpired}
+        renewHref={renewHref}
         currentPrice={market.currentPrice}
       />
 
@@ -301,11 +547,21 @@ export function DashboardClient({ initialSubscribed, userEmail, userId = null }:
         onClose={() => setShowSuccessModal(false)}
       />
 
+      {/* Subscription Expired Renewal Prompt Modal */}
+      <SubscriptionExpiredModal
+        isOpen={showExpiredModal && !isSubscribed && isExpired}
+        onClose={handleDismissExpiredModal}
+        planName={planName}
+        expiredDateLabel={expiredDateLabel}
+        daysExpired={daysExpired}
+        renewHref={renewHref}
+      />
+
       {/* Interactive Dashboard Onboarding Tour */}
       <OnboardingTour
         userId={userId}
         ready={model.ready}
-        blocked={showSuccessModal}
+        blocked={showSuccessModal || showExpiredModal}
         isSubscribed={isSubscribed}
         timeframe={timeframe}
         onSetTimeframe={setTimeframe}

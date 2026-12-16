@@ -146,8 +146,16 @@ describe("M-Pesa Paybill (985050) Checkout & Admin Approval Flow", () => {
   describe("Admin Manual Payment Approval Actions", () => {
     it("blocks non-admin users from approving manual payments", async () => {
       const { auth } = await import("@/auth");
+      const { prisma } = await import("@/lib/prisma");
       vi.mocked(auth).mockResolvedValue({
         user: { id: "u1", role: "USER" },
+      } as any);
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({
+        id: "u1",
+        email: "user@example.com",
+        role: "USER",
+        status: "ACTIVE",
+        tokenVersion: 0,
       } as any);
 
       await expect(approveManualPayment("pay_pb_123")).rejects.toThrow(
@@ -171,6 +179,13 @@ describe("M-Pesa Paybill (985050) Checkout & Admin Approval Flow", () => {
       vi.mocked(auth).mockResolvedValue({
         user: { id: "admin_1", role: "ADMIN" },
       } as any);
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({
+        id: "admin_1",
+        email: "admin@xauusdtracker.com",
+        role: "ADMIN",
+        status: "ACTIVE",
+        tokenVersion: 0,
+      } as any);
       vi.mocked(prisma.payment.findUnique).mockResolvedValue({
         id: "pay_pb_123",
         userId: "user_guest_1",
@@ -184,7 +199,7 @@ describe("M-Pesa Paybill (985050) Checkout & Admin Approval Flow", () => {
         success: true,
         alreadyCompleted: false,
         isSubscribed: true,
-      });
+      } as any);
       vi.mocked(prisma.adminAuditEvent.create).mockResolvedValue({} as any);
 
       const res = await approveManualPayment("pay_pb_123", "Verified screenshot");
@@ -212,6 +227,13 @@ describe("M-Pesa Paybill (985050) Checkout & Admin Approval Flow", () => {
 
       vi.mocked(auth).mockResolvedValue({
         user: { id: "admin_1", role: "ADMIN" },
+      } as any);
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({
+        id: "admin_1",
+        email: "admin@xauusdtracker.com",
+        role: "ADMIN",
+        status: "ACTIVE",
+        tokenVersion: 0,
       } as any);
       vi.mocked(prisma.payment.findUnique).mockResolvedValue({
         id: "pay_pb_bad",
@@ -249,7 +271,15 @@ describe("M-Pesa Paybill (985050) Checkout & Admin Approval Flow", () => {
       vi.mocked(auth).mockResolvedValue({
         user: { id: "admin_1", role: "ADMIN" },
       } as any);
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+      vi.mocked(prisma.user.findUnique)
+        .mockResolvedValueOnce({
+          id: "admin_1",
+          email: "admin@xauusdtracker.com",
+          role: "ADMIN",
+          status: "ACTIVE",
+          tokenVersion: 0,
+        } as any)
+        .mockResolvedValueOnce(null);
       vi.mocked(prisma.user.create).mockResolvedValue({
         id: "user_new_99",
         email: "newvip@example.com",
@@ -267,7 +297,7 @@ describe("M-Pesa Paybill (985050) Checkout & Admin Approval Flow", () => {
         success: true,
         alreadyCompleted: false,
         isSubscribed: true,
-      });
+      } as any);
       vi.mocked(prisma.adminAuditEvent.create).mockResolvedValue({} as any);
 
       const res = await approveManualPaymentByEmail({

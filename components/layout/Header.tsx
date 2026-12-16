@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { CircleQuestionMark, Crown, LogOut, Menu, Sparkles, X } from "lucide-react";
+import { AlertTriangle, CircleQuestionMark, Crown, LogOut, Menu, Sparkles, X } from "lucide-react";
 import { handleSignOut } from "@/actions/auth-actions";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 import { ONBOARDING_OPEN_EVENT } from "@/components/onboarding/OnboardingTour";
@@ -18,9 +18,16 @@ interface HeaderProps {
     };
   } | null;
   isPro?: boolean;
+  isExpired?: boolean;
+  renewPlanId?: string | null;
 }
 
-export function Header({ session, isPro = false }: HeaderProps) {
+export function Header({
+  session,
+  isPro = false,
+  isExpired = false,
+  renewPlanId = null,
+}: HeaderProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -109,6 +116,16 @@ export function Header({ session, isPro = false }: HeaderProps) {
               <Crown className="h-3.5 w-3.5" />
               PRO MEMBER
             </span>
+          ) : isExpired ? (
+            <Link
+              href={`/checkout?plan=${encodeURIComponent(renewPlanId === "yearly" ? "yearly" : "monthly")}&renew=1`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-bear-400/50 bg-bear-500/15 px-3 py-1.5 text-xs font-bold text-bear-200 hover:bg-bear-500/25 hover:text-white transition shadow-[0_0_16px_rgba(248,113,113,0.2)]"
+              id="header-renew-expired"
+              title="Your subscription has expired. Pay now to restore Pro access."
+            >
+              <AlertTriangle className="h-3.5 w-3.5 text-bear-300" />
+              <span>Expired · Renew</span>
+            </Link>
           ) : (
             <Link href="/pricing" className="btn-ghost hidden text-gold-300 hover:text-gold-200 sm:inline-flex" id="header-upgrade">
               <Sparkles className="h-4 w-4" />
@@ -176,6 +193,17 @@ export function Header({ session, isPro = false }: HeaderProps) {
                 {route.label}
               </Link>
             ))}
+            {isExpired && !isPro && (
+              <Link
+                href={`/checkout?plan=${encodeURIComponent(renewPlanId === "yearly" ? "yearly" : "monthly")}&renew=1`}
+                onClick={() => setMobileOpen(false)}
+                className="flex items-center gap-2 rounded-lg border border-bear-400/40 bg-bear-500/15 px-3 py-2.5 text-sm font-bold text-bear-200"
+                id="mobile-renew-expired"
+              >
+                <AlertTriangle className="h-4 w-4 text-bear-300" />
+                Subscription Expired — Pay &amp; Renew Now
+              </Link>
+            )}
             <Link
               href="/dashboard?guide=1"
               onClick={handleOpenGuideClick}

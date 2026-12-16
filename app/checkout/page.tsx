@@ -4,6 +4,8 @@ import { CheckoutClient } from "@/components/checkout/CheckoutClient";
 import { NOINDEX_ROBOTS } from "@/lib/seo";
 import type { Metadata } from "next";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Secure Checkout — M-Pesa Paybill & Crypto",
   description:
@@ -20,6 +22,7 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
   const subInfo = await getUserSubscription(session?.user?.id);
   const params = await searchParams;
   const planParam = typeof params.plan === "string" ? params.plan : "monthly";
+  const renewParam = params.renew === "1" || params.renew === "true";
 
   return (
     <CheckoutClient
@@ -27,6 +30,10 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
       userEmail={session?.user?.email}
       currentPlanId={subInfo.planId}
       isSubscribed={subInfo.isSubscribed}
+      isExpired={subInfo.isExpired || (!subInfo.isSubscribed && renewParam)}
+      previousPlanName={subInfo.planName}
+      expiredAt={subInfo.currentPeriodEnd ? subInfo.currentPeriodEnd.toISOString() : null}
+      daysExpired={subInfo.daysExpired}
     />
   );
 }

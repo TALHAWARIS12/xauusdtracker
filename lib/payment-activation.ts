@@ -1,14 +1,56 @@
+import { Prisma, SubscriptionSource } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ensurePlanExists } from "@/lib/ensure-plans";
 
 const REFERRAL_COMMISSION_PERCENT = 0.2;
 const REFERRAL_REWARD_DAYS = 7;
 
+export function mapProviderToSubscriptionSource(
+  provider?: string | null
+): SubscriptionSource {
+  switch ((provider || "").trim().toUpperCase()) {
+    case "PAYBILL":
+      return "PAYBILL";
+    case "NOWPAYMENTS":
+      return "NOWPAYMENTS";
+    case "INTASEND":
+      return "INTASEND";
+    case "PAYSTACK":
+      return "PAYSTACK";
+    case "MANUAL":
+    case "MANUAL_OVERRIDE":
+      return "MANUAL_OVERRIDE";
+    case "REFERRAL":
+      return "REFERRAL";
+    default:
+      return "STRIPE";
+  }
+}
+
+export function resolvePlanDurationFromAmount(amount: number): {
+  durationDays: number;
+  targetPlanId: "daily" | "weekly" | "monthly" | "yearly";
+} {
+  if (amount >= 100) {
+    return { durationDays: 365, targetPlanId: "yearly" };
+  }
+  if (amount <= 5) {
+    return { durationDays: 1, targetPlanId: "daily" };
+  }
+  if (amount >= 8 && amount <= 15) {
+    return { durationDays: 7, targetPlanId: "weekly" };
+  }
+  return { durationDays: 30, targetPlanId: "monthly" };
+}
+
 export async function activateSuccessfulPayment(
   paymentId: string,
-  providerReference?: string
+  providerReference?: string,
+  options?: { tx?: Prisma.TransactionClient }
 ) {
-  const transaction = await prisma.payment.findUnique({
+  const db = options?.tx ?? prisma;
+
+  const transaction = await db.payment.findUnique({
     where: { id: paymentId },
     include: {
       user: {
@@ -25,19 +67,9 @@ export async function activateSuccessfulPayment(
     return { success: true, alreadyCompleted: true, isSubscribed: true };
   }
 
-  // Calculate subscription duration
-  const amount = transaction.amount;
-  let durationDays = 30; // default monthly
-
-  if (amount >= 100) {
-    durationDays = 365; // Yearly
-  } else if (amount <= 5) {
-    durationDays = 1;
-  } else if (amount >= 8 && amount <= 15) {
-    durationDays = 7; // Weekly
-  } else {
-    durationDays = 30; // Monthly ($48)
-  }
+  const { durationDays, targetPlanId } = resolvePlanDurationFromAmount(
+    transaction.amount
+  );
 
   const durationMs = durationDays * 24 * 60 * 60 * 1000;
   const existingSub = transaction.user.subscription;
@@ -51,38 +83,65 @@ export async function activateSuccessfulPayment(
     : Date.now();
   const currentPeriodEnd = new Date(baseTime + durationMs);
 
-  const targetPlanId =
-    durationDays >= 365 ? "yearly" : durationDays <= 7 ? "weekly" : "monthly";
   const activePlanId = await ensurePlanExists(targetPlanId);
+  const finalReference =
+    providerReference || transaction.providerReference || paymentId;
+  const resolvedSource = mapProviderToSubscriptionSource(transaction.provider);
 
-  const finalReference = providerReference || transaction.providerReference || paymentId;
-
-  // Primary activation transaction
-  await prisma.$transaction([
-    prisma.payment.update({
+  // Primary activation (either inside caller's tx or in its own atomic transaction)
+  if (options?.tx) {
+    await options.tx.payment.update({
       where: { id: transaction.id },
       data: {
         status: "COMPLETED",
         providerReference: finalReference,
         confirmedAt: new Date(),
       },
-    }),
-    prisma.subscription.upsert({
+    });
+    await options.tx.subscription.upsert({
       where: { userId: transaction.userId },
       create: {
         userId: transaction.userId,
         planId: activePlanId,
         status: "ACTIVE",
-        source: "STRIPE", // gateway-cleared
+        source: resolvedSource,
         currentPeriodEnd,
       },
       update: {
         planId: activePlanId,
         status: "ACTIVE",
+        source: resolvedSource,
         currentPeriodEnd,
       },
-    }),
-  ]);
+    });
+  } else {
+    await prisma.$transaction([
+      prisma.payment.update({
+        where: { id: transaction.id },
+        data: {
+          status: "COMPLETED",
+          providerReference: finalReference,
+          confirmedAt: new Date(),
+        },
+      }),
+      prisma.subscription.upsert({
+        where: { userId: transaction.userId },
+        create: {
+          userId: transaction.userId,
+          planId: activePlanId,
+          status: "ACTIVE",
+          source: resolvedSource,
+          currentPeriodEnd,
+        },
+        update: {
+          planId: activePlanId,
+          status: "ACTIVE",
+          source: resolvedSource,
+          currentPeriodEnd,
+        },
+      }),
+    ]);
+  }
 
   // Non-blocking referral reward grant
   try {
@@ -143,6 +202,7 @@ export async function activateSuccessfulPayment(
                 create: {
                   userId: referrer.id,
                   status: "ACTIVE",
+                  source: "REFERRAL",
                   currentPeriodEnd: referrerNewEnd,
                 },
                 update: {
@@ -164,9 +224,16 @@ export async function activateSuccessfulPayment(
   }
 
   console.log(
-    `Subscription activated for userId=${transaction.userId}, plan=${targetPlanId}, durationDays=${durationDays}`
+    `Subscription activated for userId=${transaction.userId}, plan=${targetPlanId}, durationDays=${durationDays}, source=${resolvedSource}`
   );
 
-  return { success: true, alreadyCompleted: false, isSubscribed: true };
+  return {
+    success: true,
+    alreadyCompleted: false,
+    isSubscribed: true,
+    currentPeriodEnd,
+    planId: activePlanId,
+    durationDays,
+    source: resolvedSource,
+  };
 }
-

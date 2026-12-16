@@ -14,7 +14,9 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
-const SUPPORT_EMAIL = "Support@xauusdtracker.com";
+import { COMPANY_INFO } from "@/lib/company";
+
+const SUPPORT_EMAIL = COMPANY_INFO.supportEmail;
 
 const COMPLAINT_TOPICS = [
   {
@@ -241,6 +243,11 @@ export function SupportWidget() {
                 <ShieldCheck className="h-3.5 w-3.5" />
                 24/7 Dedicated Support
               </span>
+            </div>
+
+            <div className="pt-2 border-t border-white/[0.06] text-[10px] text-slate-500 text-center leading-relaxed">
+              <strong className="text-slate-400">{COMPANY_INFO.legalName}</strong> ·{" "}
+              {COMPANY_INFO.address.short}
             </div>
           </div>
         </div>

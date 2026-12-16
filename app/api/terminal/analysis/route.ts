@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { getSubscriptionStatus } from "@/lib/subscription";
+import { getUserSubscription } from "@/lib/subscription";
 import { prisma } from "@/lib/prisma";
 import { fetchHistoricalCandles } from "@/lib/market/historical";
 import { evaluateTradeSetup } from "@/lib/market/setup-engine";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   try {
     const session = await auth();
-    const isSubscribed = await getSubscriptionStatus(session?.user?.id);
+    const subInfo = await getUserSubscription(session?.user?.id);
+    const isSubscribed = subInfo.isSubscribed;
     const candles = await fetchHistoricalCandles();
     const evaluation = evaluateTradeSetup(candles, "1M");
 
@@ -48,61 +51,81 @@ export async function GET() {
     // SERVER-ENFORCED PAYWALL SANITIZATION:
     // If not subscribed, mask exact trade setup numerical parameters
     if (!isSubscribed) {
-      return NextResponse.json({
-        isSubscribed: false,
-        evaluation: {
-          hasSetup: evaluation.hasSetup,
-          neutralReason: evaluation.neutralReason,
-          context: {
-            trend: evaluation.context.trend,
-            momentum: evaluation.context.momentum,
-            volatilityRegime: evaluation.context.volatilityRegime,
-            session: evaluation.context.session,
-            // Conceal precise indicator parameters
-            ema20: null,
-            ema50: null,
-            rsi: null,
-            atr: null,
+      const gatedRationale = subInfo.isExpired
+        ? "Your Pro subscription has expired and access has been paused. Please renew your plan to restore full trade setup boundaries, dynamic invalidation triggers, and 0.618 Fib targets."
+        : "Upgrade to Institutional Clearance to unlock full trade setup boundaries, dynamic invalidation triggers, and 0.618 Fib targets.";
+
+      return NextResponse.json(
+        {
+          isSubscribed: false,
+          isExpired: subInfo.isExpired,
+          subscriptionStatus: subInfo.status,
+          currentPeriodEnd: subInfo.currentPeriodEnd
+            ? subInfo.currentPeriodEnd.toISOString()
+            : null,
+          evaluation: {
+            hasSetup: evaluation.hasSetup,
+            neutralReason: evaluation.neutralReason,
+            context: {
+              trend: evaluation.context.trend,
+              momentum: evaluation.context.momentum,
+              volatilityRegime: evaluation.context.volatilityRegime,
+              session: evaluation.context.session,
+              // Conceal precise indicator parameters
+              ema20: null,
+              ema50: null,
+              rsi: null,
+              atr: null,
+            },
+            setup: evaluation.setup
+              ? {
+                  symbol: evaluation.setup.symbol,
+                  timeframe: evaluation.setup.timeframe,
+                  direction: evaluation.setup.direction,
+                  score: evaluation.setup.score,
+                  // Mask proprietary trade boundaries
+                  entryMin: null,
+                  entryMax: null,
+                  stopLoss: null,
+                  takeProfit: null,
+                  riskReward: null,
+                  rationale: gatedRationale,
+                  conditionsMet: evaluation.setup.conditionsMet,
+                  timestamp: evaluation.setup.timestamp,
+                }
+              : undefined,
           },
-          setup: evaluation.setup
-            ? {
-                symbol: evaluation.setup.symbol,
-                timeframe: evaluation.setup.timeframe,
-                direction: evaluation.setup.direction,
-                score: evaluation.setup.score,
-                // Mask proprietary trade boundaries
-                entryMin: null,
-                entryMax: null,
-                stopLoss: null,
-                takeProfit: null,
-                riskReward: null,
-                rationale: "Upgrade to Institutional Clearance to unlock full trade setup boundaries, dynamic invalidation triggers, and 0.618 Fib targets.",
-                conditionsMet: evaluation.setup.conditionsMet,
-                timestamp: evaluation.setup.timestamp,
-              }
-            : undefined,
+          recentSetups: recentSetups.map((s) => ({
+            id: s.id,
+            symbol: s.symbol,
+            timeframe: s.timeframe,
+            direction: s.direction,
+            score: s.score,
+            createdAt: s.createdAt,
+            entryMin: null,
+            entryMax: null,
+            stopLoss: null,
+            takeProfit: null,
+          })),
         },
-        recentSetups: recentSetups.map((s) => ({
-          id: s.id,
-          symbol: s.symbol,
-          timeframe: s.timeframe,
-          direction: s.direction,
-          score: s.score,
-          createdAt: s.createdAt,
-          entryMin: null,
-          entryMax: null,
-          stopLoss: null,
-          takeProfit: null,
-        })),
-      });
+        { headers: { "Cache-Control": "no-store, max-age=0" } }
+      );
     }
 
     // Full unmasked payload for verified subscribers
-    return NextResponse.json({
-      isSubscribed: true,
-      evaluation,
-      recentSetups,
-    });
+    return NextResponse.json(
+      {
+        isSubscribed: true,
+        isExpired: false,
+        subscriptionStatus: subInfo.status,
+        currentPeriodEnd: subInfo.currentPeriodEnd
+          ? subInfo.currentPeriodEnd.toISOString()
+          : null,
+        evaluation,
+        recentSetups,
+      },
+      { headers: { "Cache-Control": "no-store, max-age=0" } }
+    );
   } catch (error) {
     console.error("Terminal analysis endpoint failure:", error);
     return NextResponse.json(

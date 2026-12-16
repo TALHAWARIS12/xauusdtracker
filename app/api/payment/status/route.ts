@@ -101,10 +101,28 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const sub = transaction.user?.subscription;
+    const now = new Date();
+    const isSubExpired = Boolean(
+      sub?.currentPeriodEnd && sub.currentPeriodEnd.getTime() <= now.getTime()
+    );
+
+    if (sub?.status === "ACTIVE" && isSubExpired && typeof prisma.subscription?.updateMany === "function") {
+      await prisma.subscription
+        .updateMany({
+          where: {
+            userId: transaction.user.id,
+            status: "ACTIVE",
+            currentPeriodEnd: { lte: now },
+          },
+          data: { status: "INACTIVE" },
+        })
+        .catch(() => null);
+    }
+
     const isSubscribed =
-      transaction.user?.subscription?.status === "ACTIVE" &&
-      (!transaction.user?.subscription?.currentPeriodEnd ||
-        transaction.user.subscription.currentPeriodEnd.getTime() > Date.now());
+      sub?.status === "ACTIVE" &&
+      !isSubExpired;
 
     const createdAtStr = transaction.createdAt
       ? typeof transaction.createdAt.toISOString === "function"

@@ -1,231 +1,170 @@
 "use server";
 
-import { auth } from "@/auth";
-import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { activateSuccessfulPayment } from "@/lib/payment-activation";
-import { getPlanById } from "@/lib/plan-config";
+import { requireAdmin } from "@/lib/admin/auth";
+import {
+  manageUserSubscription,
+  reconcileExpiredSubscriptions,
+} from "@/lib/admin/subscriptions-service";
+import {
+  resetUserPasswordByAdmin,
+  updateUserAccount,
+} from "@/lib/admin/users-service";
+import {
+  approveManualPaymentService,
+  directApprovePaymentByEmailService,
+  refundPaymentService,
+  rejectManualPaymentService,
+} from "@/lib/admin/payments-service";
+import { updateReferralStatus } from "@/lib/admin/referrals-service";
+import { updatePlan } from "@/lib/admin/plans-service";
+import { updateSystemSettings } from "@/lib/admin/settings";
+import {
+  deleteTradeSetupByAdmin,
+  updateTradeSetupByAdmin,
+} from "@/lib/admin/setups-service";
+import {
+  directApprovePaymentSchema,
+  refundPaymentSchema,
+  updatePlanSchema,
+  updateReferralSchema,
+  updateSettingsSchema,
+  updateTradeSetupSchema,
+  updateUserSchema,
+} from "@/lib/admin/validators";
 
 /**
- * Grants 30-day VIP subscription to a user without requiring Stripe checkout.
- * Records override reason and creates an AdminAuditEvent.
- * Only callable by users with ADMIN role.
+ * Grants or extends VIP subscription (default 30 days) for a user without requiring checkout.
+ * If the user already holds an active unexpired subscription, extends from their current expiry.
+ * Records override reason and creates an immutable AdminAuditEvent inside a DB transaction.
+ * Only callable by verified active ADMIN accounts.
  */
-export async function grantManualVip(userId: string, reason?: string) {
-  const session = await auth();
-  if (session?.user?.role !== "ADMIN" || !session?.user?.id) {
-    throw new Error("Unauthorized: Root administrative privileges required.");
-  }
+export async function grantManualVip(
+  userId: string,
+  reason?: string,
+  options?: { durationDays?: number; planId?: string }
+) {
+  const ctx = await requireAdmin({
+    permission: "subscriptions:write",
+    rateLimit: false,
+  });
 
-  if (!userId) {
+  if (!userId || typeof userId !== "string") {
     throw new Error("Target userId is required.");
   }
 
-  const validReason = (reason && reason.trim()) || "Manual VIP clearance granted by administrator.";
-  const thirtyDaysFromNow = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const durationDays =
+    typeof options?.durationDays === "number" &&
+    Number.isInteger(options.durationDays) &&
+    options.durationDays >= 1 &&
+    options.durationDays <= 3650
+      ? options.durationDays
+      : 30;
 
-  // Retrieve plan if available
-  const plan = await prisma.plan.findFirst();
-
-  await prisma.$transaction([
-    prisma.subscription.upsert({
-      where: { userId },
-      create: {
-        userId,
-        planId: plan?.id,
-        status: "ACTIVE",
-        source: "MANUAL_OVERRIDE",
-        currentPeriodEnd: thirtyDaysFromNow,
-      },
-      update: {
-        status: "ACTIVE",
-        source: "MANUAL_OVERRIDE",
-        currentPeriodEnd: thirtyDaysFromNow,
-      },
-    }),
-    prisma.adminAuditEvent.create({
-      data: {
-        adminUserId: session.user.id,
-        targetUserId: userId,
-        action: "GRANT_MANUAL_VIP",
-        reason: validReason,
-      },
-    }),
-  ]);
+  await manageUserSubscription(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    userId,
+    {
+      action: "GRANT",
+      durationDays,
+      planId: options?.planId,
+      reason,
+    }
+  );
 
   revalidatePath("/admin");
   revalidatePath("/terminal");
   revalidatePath("/dashboard");
+  revalidatePath("/account");
 
   return { success: true };
 }
 
 /**
  * Revokes VIP / Active subscription, setting status to INACTIVE.
- * Records revocation reason and creates an AdminAuditEvent.
- * Only callable by users with ADMIN role.
+ * Records revocation reason and creates an AdminAuditEvent atomically.
+ * Only callable by verified active ADMIN accounts.
  */
 export async function revokeVip(userId: string, reason?: string) {
-  const session = await auth();
-  if (session?.user?.role !== "ADMIN" || !session?.user?.id) {
-    throw new Error("Unauthorized: Root administrative privileges required.");
-  }
+  const ctx = await requireAdmin({
+    permission: "subscriptions:write",
+    rateLimit: false,
+  });
 
-  if (!userId) {
+  if (!userId || typeof userId !== "string") {
     throw new Error("Target userId is required.");
   }
 
-  const validReason = (reason && reason.trim()) || "Manual VIP clearance revoked by administrator.";
-
-  await prisma.$transaction([
-    prisma.subscription.upsert({
-      where: { userId },
-      create: {
-        userId,
-        status: "INACTIVE",
-        source: "MANUAL_OVERRIDE",
-        currentPeriodEnd: null,
-      },
-      update: {
-        status: "INACTIVE",
-        source: "MANUAL_OVERRIDE",
-        currentPeriodEnd: null,
-      },
-    }),
-    prisma.adminAuditEvent.create({
-      data: {
-        adminUserId: session.user.id,
-        targetUserId: userId,
-        action: "REVOKE_VIP",
-        reason: validReason,
-      },
-    }),
-  ]);
+  await manageUserSubscription(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    userId,
+    {
+      action: "REVOKE",
+      reason,
+    }
+  );
 
   revalidatePath("/admin");
   revalidatePath("/terminal");
   revalidatePath("/dashboard");
+  revalidatePath("/account");
 
   return { success: true };
 }
 
 /**
  * Resets an operator's passkey/password directly from the administrative portal.
- * Allows setting a specific new password or generates a secure temporary passkey.
- * Only callable by users with ADMIN role.
+ * Increments tokenVersion to revoke all existing sessions for the target user.
+ * Only callable by verified active ADMIN accounts.
  */
-export async function adminResetPassword(userId: string, customPassword?: string) {
-  const session = await auth();
-  if (session?.user?.role !== "ADMIN" || !session?.user?.id) {
-    throw new Error("Unauthorized: Root administrative privileges required.");
-  }
+export async function adminResetPassword(
+  userId: string,
+  customPassword?: string
+) {
+  const ctx = await requireAdmin({
+    permission: "users:write",
+    rateLimit: false,
+  });
 
-  if (!userId) {
+  if (!userId || typeof userId !== "string") {
     throw new Error("Target userId is required.");
   }
 
-  const bcrypt = await import("bcryptjs");
-  const crypto = await import("crypto");
-
-  const newPassword =
-    customPassword && customPassword.trim().length >= 8
-      ? customPassword.trim()
-      : `GoldPass-${crypto.randomBytes(3).toString("hex").toUpperCase()}!`;
-
-  const passwordHash = await bcrypt.hash(newPassword, 10);
-
-  const targetUser = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { email: true },
-  });
-
-  if (!targetUser) {
-    throw new Error("Target operator not found.");
-  }
-
-  await prisma.$transaction([
-    prisma.user.update({
-      where: { id: userId },
-      data: { passwordHash },
-    }),
-    prisma.adminAuditEvent.create({
-      data: {
-        adminUserId: session.user.id,
-        targetUserId: userId,
-        action: "ADMIN_RESET_PASSWORD",
-        reason: `Passkey reset by administrator for operator ${targetUser.email}`,
-      },
-    }),
-  ]);
+  const result = await resetUserPasswordByAdmin(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    userId,
+    { customPassword }
+  );
 
   revalidatePath("/admin");
 
   return {
     success: true,
-    newPassword,
-    email: targetUser.email,
+    newPassword: result.newPassword,
+    email: result.email,
   };
 }
 
 /**
  * Approves a pending Paybill / manual payment record and activates the user's Pro subscription
  * for the corresponding plan duration (30 days for Monthly $48, 365 days for Yearly $188).
- * Only callable by users with ADMIN role.
+ * Only callable by verified active ADMIN accounts.
  */
 export async function approveManualPayment(paymentId: string, note?: string) {
-  const session = await auth();
-  if (session?.user?.role !== "ADMIN" || !session?.user?.id) {
-    throw new Error("Unauthorized: Root administrative privileges required.");
-  }
+  const ctx = await requireAdmin({
+    permission: "payments:write",
+    rateLimit: false,
+  });
 
-  if (!paymentId) {
+  if (!paymentId || typeof paymentId !== "string") {
     throw new Error("Payment ID is required.");
   }
 
-  const payment = await prisma.payment.findUnique({
-    where: { id: paymentId },
-    include: { user: { select: { id: true, email: true } } },
-  });
-
-  if (!payment) {
-    throw new Error("Payment record not found.");
-  }
-
-  if (payment.status === "COMPLETED") {
-    throw new Error("This payment has already been approved and activated.");
-  }
-
-  // Allow re-approving a previously failed/pending record by ensuring it starts from PENDING before activation
-  if (payment.status !== "PENDING") {
-    await prisma.payment.update({
-      where: { id: payment.id },
-      data: { status: "PENDING" },
-    });
-  }
-
-  const activationResult = await activateSuccessfulPayment(
-    payment.id,
-    payment.providerReference || `PAYBILL-APPROVED-${payment.id}`
+  const result = await approveManualPaymentService(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    paymentId,
+    { note }
   );
-
-  if (!activationResult.success) {
-    throw new Error(activationResult.error || "Failed to activate payment.");
-  }
-
-  const auditReason =
-    (note && note.trim()) ||
-    `Manual payment approved (${payment.provider}${
-      payment.providerReference ? ` · Ref: ${payment.providerReference}` : ""
-    } · $${payment.amount.toFixed(2)}).`;
-
-  await prisma.adminAuditEvent.create({
-    data: {
-      adminUserId: session.user.id,
-      targetUserId: payment.userId,
-      action: "APPROVE_MANUAL_PAYMENT",
-      reason: auditReason,
-    },
-  });
 
   revalidatePath("/admin");
   revalidatePath("/terminal");
@@ -237,65 +176,37 @@ export async function approveManualPayment(paymentId: string, note?: string) {
 
   return {
     success: true,
-    email: payment.user.email,
-    amount: payment.amount,
+    email: result.email,
+    amount: result.amount,
   };
 }
 
 /**
  * Rejects / marks a pending Paybill / manual payment record as FAILED without granting access.
- * Only callable by users with ADMIN role.
+ * Only callable by verified active ADMIN accounts.
  */
 export async function rejectManualPayment(paymentId: string, reason?: string) {
-  const session = await auth();
-  if (session?.user?.role !== "ADMIN" || !session?.user?.id) {
-    throw new Error("Unauthorized: Root administrative privileges required.");
-  }
+  const ctx = await requireAdmin({
+    permission: "payments:write",
+    rateLimit: false,
+  });
 
-  if (!paymentId) {
+  if (!paymentId || typeof paymentId !== "string") {
     throw new Error("Payment ID is required.");
   }
 
-  const payment = await prisma.payment.findUnique({
-    where: { id: paymentId },
-    include: { user: { select: { id: true, email: true } } },
-  });
-
-  if (!payment) {
-    throw new Error("Payment record not found.");
-  }
-
-  if (payment.status === "COMPLETED") {
-    throw new Error("Cannot reject an already completed payment. Use Revoke VIP instead.");
-  }
-
-  const validReason =
-    (reason && reason.trim()) ||
-    `Manual payment proof rejected (${payment.provider}${
-      payment.providerReference ? ` · Ref: ${payment.providerReference}` : ""
-    }).`;
-
-  await prisma.$transaction([
-    prisma.payment.update({
-      where: { id: payment.id },
-      data: { status: "FAILED" },
-    }),
-    prisma.adminAuditEvent.create({
-      data: {
-        adminUserId: session.user.id,
-        targetUserId: payment.userId,
-        action: "REJECT_MANUAL_PAYMENT",
-        reason: validReason,
-      },
-    }),
-  ]);
+  const result = await rejectManualPaymentService(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    paymentId,
+    reason
+  );
 
   revalidatePath("/admin");
   revalidatePath("/payment/status");
 
   return {
     success: true,
-    email: payment.user.email,
+    email: result.email,
   };
 }
 
@@ -310,92 +221,22 @@ export async function approveManualPaymentByEmail(input: {
   reference?: string;
   note?: string;
 }) {
-  const session = await auth();
-  if (session?.user?.role !== "ADMIN" || !session?.user?.id) {
-    throw new Error("Unauthorized: Root administrative privileges required.");
-  }
-
-  const cleanEmail = (input.email || "").trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    throw new Error("Please enter a valid customer email address.");
-  }
-
-  const plan = getPlanById(input.planId || "monthly");
-  const bcrypt = await import("bcryptjs");
-
-  let user = await prisma.user.findUnique({
-    where: { email: cleanEmail },
+  const ctx = await requireAdmin({
+    permission: "payments:write",
+    rateLimit: false,
   });
 
-  let createdNewAccount = false;
-  if (!user) {
-    const tempHash = await bcrypt.hash(`xau_${Date.now()}_${Math.random()}`, 10);
-    user = await prisma.user.create({
-      data: {
-        email: cleanEmail,
-        passwordHash: tempHash,
-        role: "USER",
-        subscription: {
-          create: { status: "INACTIVE" },
-        },
-      },
-    });
-    createdNewAccount = true;
-  }
-
-  const cleanRefInput = (input.reference || "").trim().toUpperCase();
-  let finalReference =
-    cleanRefInput ||
-    `PB-DIRECT-${Date.now().toString(36).toUpperCase()}-${Math.random()
-      .toString(36)
-      .slice(2, 6)
-      .toUpperCase()}`;
-
-  if (cleanRefInput) {
-    const existingByRef = await prisma.payment.findUnique({
-      where: { providerReference: finalReference },
-    });
-    if (existingByRef) {
-      if (existingByRef.status === "COMPLETED") {
-        throw new Error(
-          `Reference '${finalReference}' is already linked to a completed payment.`
-        );
-      }
-      finalReference = `${finalReference}-${Math.random()
-        .toString(36)
-        .slice(2, 5)
-        .toUpperCase()}`;
-    }
-  }
-
-  const payment = await prisma.payment.create({
-    data: {
-      userId: user.id,
-      provider: "PAYBILL",
-      providerReference: finalReference,
-      amount: plan.priceUsd,
-      currency: "USD",
-      status: "PENDING",
-    },
+  const validated = directApprovePaymentSchema.parse({
+    email: input.email,
+    planId: input.planId || "monthly",
+    reference: input.reference,
+    note: input.note,
   });
 
-  const activationResult = await activateSuccessfulPayment(payment.id, finalReference);
-  if (!activationResult.success) {
-    throw new Error(activationResult.error || "Failed to activate subscription.");
-  }
-
-  const auditReason =
-    (input.note && input.note.trim()) ||
-    `Direct Paybill approval for ${plan.name} ($${plan.priceUsd}) · Ref: ${finalReference}`;
-
-  await prisma.adminAuditEvent.create({
-    data: {
-      adminUserId: session.user.id,
-      targetUserId: user.id,
-      action: "APPROVE_MANUAL_PAYMENT",
-      reason: auditReason,
-    },
-  });
+  const result = await directApprovePaymentByEmailService(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    validated
+  );
 
   revalidatePath("/admin");
   revalidatePath("/terminal");
@@ -407,11 +248,221 @@ export async function approveManualPaymentByEmail(input: {
 
   return {
     success: true,
-    email: user.email,
-    planName: plan.name,
-    amountUsd: plan.priceUsd,
-    reference: finalReference,
-    createdNewAccount,
+    email: result.email,
+    planName: result.planName,
+    amountUsd: result.amountUsd,
+    reference: result.reference,
+    createdNewAccount: result.createdNewAccount,
   };
 }
 
+/**
+ * Updates a user's account status (ACTIVE/SUSPENDED) or role (USER/ADMIN).
+ * Automatically revokes the target user's active JWT sessions via tokenVersion increment.
+ */
+export async function updateUserAccountAction(
+  userId: string,
+  input: { role?: "USER" | "ADMIN"; status?: "ACTIVE" | "SUSPENDED"; reason?: string }
+) {
+  const ctx = await requireAdmin({
+    permission: input.role !== undefined ? "users:role" : "users:write",
+    rateLimit: false,
+  });
+
+  const validated = updateUserSchema.parse(input);
+  const result = await updateUserAccount(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    userId,
+    validated
+  );
+
+  revalidatePath("/admin");
+  revalidatePath("/dashboard");
+  revalidatePath("/account");
+
+  return { success: true, ...result };
+}
+
+/**
+ * Reconciles all overdue ACTIVE subscriptions whose currentPeriodEnd has elapsed.
+ */
+export async function reconcileExpiredSubscriptionsAction(reason?: string) {
+  const ctx = await requireAdmin({
+    permission: "subscriptions:write",
+    rateLimit: false,
+  });
+
+  const result = await reconcileExpiredSubscriptions(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    reason
+  );
+
+  revalidatePath("/admin");
+  return { success: true, ...result };
+}
+
+/**
+ * Marks a COMPLETED payment as REFUNDED and optionally revokes subscription access.
+ */
+export async function refundPaymentAction(
+  paymentId: string,
+  input: { reason: string; revokeAccess?: boolean }
+) {
+  const ctx = await requireAdmin({
+    permission: "payments:write",
+    rateLimit: false,
+  });
+
+  const validated = refundPaymentSchema.parse({
+    reason: input.reason,
+    revokeAccess: input.revokeAccess ?? true,
+  });
+
+  const result = await refundPaymentService(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    paymentId,
+    validated
+  );
+
+  revalidatePath("/admin");
+  revalidatePath("/dashboard");
+  revalidatePath("/account");
+
+  return result;
+}
+
+/**
+ * Updates a referral commission payout status (PENDING / GRANTED / PAID_OUT).
+ */
+export async function updateReferralStatusAction(
+  referralId: string,
+  input: { status: "PENDING" | "GRANTED" | "PAID_OUT"; reason?: string }
+) {
+  const ctx = await requireAdmin({
+    permission: "referrals:write",
+    rateLimit: false,
+  });
+
+  const validated = updateReferralSchema.parse(input);
+  const result = await updateReferralStatus(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    referralId,
+    validated
+  );
+
+  revalidatePath("/admin");
+  revalidatePath("/account");
+
+  return { success: true, ...result };
+}
+
+/**
+ * Updates a subscription plan's pricing, features, interval, or active flag.
+ */
+export async function updatePlanAction(
+  planId: string,
+  input: {
+    name?: string;
+    priceUsd?: number;
+    billingInterval?: "day" | "week" | "month" | "year";
+    features?: string[];
+    active?: boolean;
+    reason?: string;
+  }
+) {
+  const ctx = await requireAdmin({
+    permission: "plans:write",
+    rateLimit: false,
+  });
+
+  const validated = updatePlanSchema.parse(input);
+  const result = await updatePlan(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    planId,
+    validated
+  );
+
+  revalidatePath("/admin");
+  revalidatePath("/pricing");
+  revalidatePath("/checkout");
+
+  return { success: true, plan: result };
+}
+
+/**
+ * Updates platform system settings atomically with audit logging.
+ */
+export async function updateSystemSettingsAction(input: {
+  settings: Array<{ key: string; value: string }>;
+  reason?: string;
+}) {
+  const ctx = await requireAdmin({
+    permission: "settings:write",
+    rateLimit: false,
+  });
+
+  const validated = updateSettingsSchema.parse(input);
+  const updated = await updateSystemSettings({
+    adminUserId: ctx.admin.id,
+    actorEmail: ctx.admin.email,
+    ipAddress: ctx.ipAddress,
+    settings: validated.settings,
+    reason: validated.reason,
+  });
+
+  revalidatePath("/admin");
+  revalidatePath("/pricing");
+  revalidatePath("/checkout");
+
+  return { success: true, settings: updated };
+}
+
+/**
+ * Updates or deletes a trade setup / community profit wall post.
+ */
+export async function moderateTradeSetupAction(
+  setupId: string,
+  input:
+    | { mode: "DELETE"; reason?: string }
+    | {
+        mode: "UPDATE";
+        status?: "ACTIVE" | "INVALIDATED" | "COMPLETED";
+        score?: number;
+        rationale?: string;
+        reason?: string;
+      }
+) {
+  const ctx = await requireAdmin({
+    permission: "setups:write",
+    rateLimit: false,
+  });
+
+  if (input.mode === "DELETE") {
+    const res = await deleteTradeSetupByAdmin(
+      { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+      setupId,
+      input.reason
+    );
+    revalidatePath("/admin");
+    revalidatePath("/dashboard");
+    revalidatePath("/");
+    return { success: true, ...res };
+  }
+
+  const validated = updateTradeSetupSchema.parse({
+    status: input.status,
+    score: input.score,
+    rationale: input.rationale,
+    reason: input.reason,
+  });
+
+  const res = await updateTradeSetupByAdmin(
+    { id: ctx.admin.id, email: ctx.admin.email, ipAddress: ctx.ipAddress },
+    setupId,
+    validated
+  );
+
+  revalidatePath("/admin");
+  revalidatePath("/dashboard");
+  return { success: true, setup: res };
+}

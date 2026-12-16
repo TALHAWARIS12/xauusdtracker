@@ -8,6 +8,7 @@ import { PRICING_FAQS } from "@/lib/schema";
 
 interface PricingMatrixProps {
   isSubscribed?: boolean;
+  isExpired?: boolean;
   activePlanId?: string | null;
   /** Set true when the parent section already renders an <h2> heading above the matrix. */
   hasSectionHeading?: boolean;
@@ -15,6 +16,7 @@ interface PricingMatrixProps {
 
 export function PricingMatrix({
   isSubscribed = false,
+  isExpired = false,
   activePlanId = null,
   hasSectionHeading = false,
 }: PricingMatrixProps) {
@@ -147,7 +149,7 @@ export function PricingMatrix({
                   </div>
                 ) : (
                   <Link
-                    href={`/checkout?plan=${plan.id}`}
+                    href={`/checkout?plan=${plan.id}${isExpired ? "&renew=1" : ""}`}
                     className={`w-full py-2.5 text-xs font-semibold rounded-xl flex items-center justify-center gap-2 transition-all ${
                       isSelected || isPopular
                         ? "btn-primary shadow-gold"
@@ -155,7 +157,11 @@ export function PricingMatrix({
                     }`}
                     id={`select-plan-${plan.id}-btn`}
                   >
-                    <span>Subscribe Now — ${plan.priceUsd}</span>
+                    <span>
+                      {isExpired
+                        ? `Pay & Renew — $${plan.priceUsd}`
+                        : `Subscribe Now — $${plan.priceUsd}`}
+                    </span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
                 )}

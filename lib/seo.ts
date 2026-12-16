@@ -96,6 +96,12 @@ export const PUBLIC_ROUTE_SEO = {
       "Review the XAUUSD Tracker risk disclosure covering modelled liquidity zones, market feed latency, non-advisory analytics, and gold trading risks.",
     path: "/disclaimer",
   },
+  company: {
+    title: "XAUUSDTRACKER LLC Company & Legal Info",
+    description:
+      "Official company details for XAUUSDTRACKER LLC, a New Mexico LLC in Albuquerque, NM 87110, operating the XAUUSD Tracker gold analytics platform.",
+    path: "/company",
+  },
   guides: {
     title: "XAU/USD Order Flow & Trading Guides",
     description:

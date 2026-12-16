@@ -1,17 +1,26 @@
 "use client";
 
+import Link from "next/link";
 import { TableProperties } from "lucide-react";
 import { formatBillions, formatInt, formatZone, type PositionRow } from "@/lib/market/terminal-model";
 
 interface PositionFlowTableProps {
   rows: PositionRow[];
   isSubscribed: boolean;
+  isExpired?: boolean;
+  renewHref?: string;
   currentPrice?: number;
 }
 
 const COLUMNS = ["Market Side", "Trader Count", "Entry Range", "Stop-Loss Level", "Take-Profit Target", "Estimated Volume"];
 
-export function PositionFlowTable({ rows, isSubscribed, currentPrice = 4140.0 }: PositionFlowTableProps) {
+export function PositionFlowTable({
+  rows,
+  isSubscribed,
+  isExpired = false,
+  renewHref = "/pricing",
+  currentPrice = 4140.0,
+}: PositionFlowTableProps) {
   const cp = currentPrice > 1000 ? currentPrice : 4140.0;
   const displayRows: PositionRow[] =
     !isSubscribed || rows.length === 0
@@ -110,9 +119,18 @@ export function PositionFlowTable({ rows, isSubscribed, currentPrice = 4140.0 }:
 
       {!isSubscribed && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-ink-950/40 backdrop-blur-[2px]">
-          <span className="badge-pro px-4 py-2 text-xs font-semibold shadow-gold">
-            Proprietary Liquidity Zones Locked · Subscribe to Reveal
-          </span>
+          <Link
+            href={isExpired ? renewHref : "/pricing"}
+            className={`px-4 py-2 text-xs font-semibold rounded-full border transition ${
+              isExpired
+                ? "border-bear-400/50 bg-bear-500/20 text-bear-200 hover:bg-bear-500/30 shadow-[0_0_20px_rgba(248,113,113,0.2)]"
+                : "badge-pro shadow-gold"
+            }`}
+          >
+            {isExpired
+              ? "Subscription Expired · Pay & Renew to Restore Liquidity Zones"
+              : "Proprietary Liquidity Zones Locked · Subscribe to Reveal"}
+          </Link>
         </div>
       )}
     </section>

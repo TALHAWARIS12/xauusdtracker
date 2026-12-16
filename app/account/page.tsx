@@ -2,14 +2,26 @@ import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { User, Shield, CreditCard, LayoutDashboard, Zap, CheckCircle2, XCircle } from "lucide-react";
-import { getSubscriptionStatus } from "@/lib/subscription";
+import {
+  AlertTriangle,
+  ArrowRight,
+  User,
+  Shield,
+  CreditCard,
+  LayoutDashboard,
+  Zap,
+  CheckCircle2,
+  XCircle,
+} from "lucide-react";
+import { getUserSubscription } from "@/lib/subscription";
 import { ChangePasswordForm } from "@/components/account/ChangePasswordForm";
 import { ReferralPanel } from "@/components/account/ReferralPanel";
 import { CopytradeBanner } from "@/components/broker/CopytradeButton";
 import { getReferralStats } from "@/actions/referral-actions";
 import { NOINDEX_ROBOTS } from "@/lib/seo";
 import type { Metadata } from "next";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Account Overview",
@@ -23,6 +35,9 @@ export default async function AccountPage() {
   if (!session?.user?.id) {
     redirect("/login?callbackUrl=/account");
   }
+
+  // Enforces live expiry check and immediately revokes overdue ACTIVE rows in PostgreSQL
+  const subInfo = await getUserSubscription(session.user.id);
 
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
@@ -42,8 +57,19 @@ export default async function AccountPage() {
   }
 
   const sub = user.subscription;
-  const isSubscribed = await getSubscriptionStatus(user.id);
+  const isSubscribed = subInfo.isSubscribed;
+  const isExpired = subInfo.isExpired;
   const referralStats = await getReferralStats();
+
+  const renewPlanId = subInfo.previousPlanId === "yearly" ? "yearly" : "monthly";
+  const renewHref = `/checkout?plan=${renewPlanId}&renew=1`;
+  const formattedExpiry = subInfo.currentPeriodEnd
+    ? new Date(subInfo.currentPeriodEnd).toLocaleDateString("en-US", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      })
+    : null;
 
   const appUrl =
     process.env.NEXT_PUBLIC_APP_URL ||
@@ -76,6 +102,42 @@ export default async function AccountPage() {
           <span>Open Dashboard</span>
         </Link>
       </div>
+
+      {/* Prominent Expired Subscription Payment Notice */}
+      {!isSubscribed && isExpired && (
+        <div
+          id="account-subscription-expired-alert"
+          role="alert"
+          className="rounded-2xl border border-bear-400/45 bg-gradient-to-r from-bear-500/15 via-ink-900 to-gold-500/10 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-bear-400/40 bg-bear-500/15 text-bear-300">
+              <AlertTriangle className="h-5 w-5" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-sm font-bold text-white">
+                Your {subInfo.planName || "Pro"} Subscription Expired
+                {formattedExpiry ? ` on ${formattedExpiry}` : ""}
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Your Pro clearance has been automatically revoked because your billing period ended
+                {subInfo.daysExpired ? ` (${subInfo.daysExpired} day${subInfo.daysExpired === 1 ? "" : "s"} ago)` : ""}.
+                Complete payment via M-Pesa Paybill (985050) or Crypto to reactivate immediately.
+              </p>
+            </div>
+          </div>
+
+          <Link
+            href={renewHref}
+            className="btn-primary px-4 py-2.5 text-xs font-bold shadow-gold shrink-0 flex items-center gap-1.5 self-start sm:self-auto"
+            id="account-renew-banner-btn"
+          >
+            <CreditCard className="h-4 w-4" />
+            <span>Pay &amp; Renew Now</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      )}
 
       {/* Official Partner Broker Copytrade Banner */}
       <CopytradeBanner
@@ -148,6 +210,11 @@ export default async function AccountPage() {
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     <span>Pro Active</span>
                   </>
+                ) : isExpired ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    <span>Expired · Revoked</span>
+                  </>
                 ) : (
                   <>
                     <XCircle className="h-3.5 w-3.5" />
@@ -157,24 +224,32 @@ export default async function AccountPage() {
               </span>
             </div>
 
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-2">
               <span className="text-slate-400">Active Tier:</span>
-              <span className="text-white font-medium">
-                {sub?.plan?.name || (isSubscribed ? "Pro Membership" : "Freemium")}
+              <span className="text-white font-medium text-right">
+                {isSubscribed
+                  ? sub?.plan?.name || "Pro Membership"
+                  : isExpired
+                  ? `Freemium (Expired: ${sub?.plan?.name || "Pro"})`
+                  : "Freemium"}
               </span>
             </div>
 
-            <div className="flex justify-between">
-              <span className="text-slate-400">Period Expiry:</span>
-              <span className="text-slate-300">
-                {sub?.currentPeriodEnd ? (
-                  new Date(sub.currentPeriodEnd).toLocaleDateString("en-US", {
-                    year: "numeric",
-                    month: "short",
-                    day: "numeric",
-                  })
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">
+                {isExpired && !isSubscribed ? "Expired On:" : "Period Expiry:"}
+              </span>
+              <span
+                className={
+                  isExpired && !isSubscribed
+                    ? "text-bear-300 font-semibold"
+                    : "text-slate-300"
+                }
+              >
+                {formattedExpiry ? (
+                  formattedExpiry
                 ) : isSubscribed ? (
-                  "Active (Auto-renew)"
+                  "Active"
                 ) : (
                   "—"
                 )}
@@ -185,15 +260,29 @@ export default async function AccountPage() {
           <div className="pt-2">
             {!isSubscribed ? (
               <Link
-                href="/pricing"
+                href={isExpired ? renewHref : "/pricing"}
                 className="btn-primary w-full py-2.5 text-xs font-semibold shadow-gold"
+                id="account-subscription-cta-btn"
               >
-                <Zap className="h-4 w-4" />
-                <span>Upgrade to Pro</span>
+                {isExpired ? (
+                  <>
+                    <CreditCard className="h-4 w-4" />
+                    <span>Pay &amp; Renew Pro Subscription</span>
+                  </>
+                ) : (
+                  <>
+                    <Zap className="h-4 w-4" />
+                    <span>Upgrade to Pro</span>
+                  </>
+                )}
               </Link>
             ) : (
               <p className="text-[11px] text-slate-400 text-center">
-                Your subscription is active. All institutional data is unlocked.
+                Your subscription is active
+                {subInfo.daysRemaining
+                  ? ` (${subInfo.daysRemaining} day${subInfo.daysRemaining === 1 ? "" : "s"} remaining)`
+                  : ""}
+                . All institutional data is unlocked.
               </p>
             )}
           </div>

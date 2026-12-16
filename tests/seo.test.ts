@@ -50,6 +50,7 @@ describe("Technical SEO: robots.txt & sitemap.xml", () => {
       "https://www.xauusdtracker.com/guides/xauusd-order-flow-and-order-book",
       "https://www.xauusdtracker.com/guides/xauusd-liquidity-zones-and-sessions",
       "https://www.xauusdtracker.com/guides/xauusd-position-size-and-risk-guide",
+      "https://www.xauusdtracker.com/company",
       "https://www.xauusdtracker.com/terms",
       "https://www.xauusdtracker.com/privacy",
       "https://www.xauusdtracker.com/disclaimer",
@@ -141,6 +142,15 @@ describe("Structured Data (JSON-LD Schema) Validation", () => {
         breadcrumbLabel: "Risk Disclaimer",
         description: PUBLIC_ROUTE_SEO.disclaimer.description,
         path: PUBLIC_ROUTE_SEO.disclaimer.path,
+      }),
+    },
+    {
+      name: "company",
+      doc: buildLegalPageSchema({
+        name: "XAUUSDTRACKER LLC — Company Details & Legal Notice",
+        breadcrumbLabel: "Company Details",
+        description: PUBLIC_ROUTE_SEO.company.description,
+        path: PUBLIC_ROUTE_SEO.company.path,
       }),
     },
   ];

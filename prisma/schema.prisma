@@ -12,6 +12,11 @@ enum Role {
   ADMIN
 }
 
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
 enum SubStatus {
   ACTIVE
   INACTIVE
@@ -21,6 +26,11 @@ enum SubStatus {
 enum SubscriptionSource {
   STRIPE
   MANUAL_OVERRIDE
+  NOWPAYMENTS
+  PAYBILL
+  INTASEND
+  PAYSTACK
+  REFERRAL
 }
 
 enum PaymentStatus {
@@ -52,6 +62,11 @@ model User {
   email                     String             @unique
   passwordHash              String
   role                      Role               @default(USER)
+  status                    UserStatus         @default(ACTIVE)
+  tokenVersion              Int                @default(0)
+  lastLoginAt               DateTime?
+  suspendedAt               DateTime?
+  suspendedReason           String?
   createdAt                 DateTime           @default(now())
   updatedAt                 DateTime           @updatedAt
   referralCode              String?            @unique
@@ -64,6 +79,10 @@ model User {
   adminAuditEventsPerformed AdminAuditEvent[]  @relation("AdminActor")
   adminAuditEventsTarget    AdminAuditEvent[]  @relation("AdminTarget")
   onboarding                UserOnboarding?
+
+  @@index([role])
+  @@index([status])
+  @@index([createdAt])
 }
 
 enum OnboardingStatus {
@@ -114,6 +133,11 @@ model Subscription {
   currentPeriodEnd     DateTime?
   createdAt            DateTime           @default(now())
   updatedAt            DateTime           @updatedAt
+
+  @@index([status])
+  @@index([status, currentPeriodEnd])
+  @@index([source])
+  @@index([planId])
 }
 
 model Payment {
@@ -127,6 +151,12 @@ model Payment {
   status            PaymentStatus @default(COMPLETED)
   createdAt         DateTime      @default(now())
   confirmedAt       DateTime?
+
+  @@index([userId])
+  @@index([status])
+  @@index([provider])
+  @@index([createdAt])
+  @@index([status, provider])
 }
 
 model TradeSetup {
@@ -143,17 +173,46 @@ model TradeSetup {
   rationale   String
   status      SetupStatus    @default(ACTIVE)
   createdAt   DateTime       @default(now())
+
+  @@index([symbol, status])
+  @@index([createdAt])
 }
 
 model AdminAuditEvent {
   id           String   @id @default(cuid())
-  adminUserId  String
-  adminUser    User     @relation("AdminActor", fields: [adminUserId], references: [id], onDelete: Cascade)
-  targetUserId String
-  targetUser   User     @relation("AdminTarget", fields: [targetUserId], references: [id], onDelete: Cascade)
+  adminUserId  String?
+  adminUser    User?    @relation("AdminActor", fields: [adminUserId], references: [id], onDelete: SetNull)
+  actorEmail   String?
+  targetUserId String?
+  targetUser   User?    @relation("AdminTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
   action       String
   reason       String
+  entityType   String?
+  entityId     String?
+  metadata     Json?
+  ipAddress    String?
   createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([action])
+  @@index([adminUserId])
+  @@index([targetUserId])
+  @@index([entityType, entityId])
+}
+
+model SystemSetting {
+  key         String   @id
+  value       String
+  valueType   String   @default("STRING")
+  category    String   @default("GENERAL")
+  label       String
+  description String?
+  isPublic    Boolean  @default(false)
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
 }
 
 model SiteVisit {
@@ -166,6 +225,8 @@ model SiteVisit {
 
   @@index([createdAt])
   @@index([path])
+  @@index([ipHash])
+  @@index([path, createdAt])
 }
 
 model ReferralEarning {
@@ -182,5 +243,7 @@ model ReferralEarning {
 
   @@index([referrerId])
   @@index([referredUserId])
+  @@index([status])
+  @@index([createdAt])
 }
 

@@ -7,9 +7,18 @@ import { PaywallGateOverlay } from "@/components/dashboard/PaywallGateOverlay";
 interface TradeSetupCardProps {
   evaluation: TradeSetupResult | null;
   isSubscribed: boolean;
+  isExpired?: boolean;
+  expiredDateLabel?: string | null;
+  renewHref?: string;
 }
 
-export function TradeSetupCard({ evaluation, isSubscribed }: TradeSetupCardProps) {
+export function TradeSetupCard({
+  evaluation,
+  isSubscribed,
+  isExpired = false,
+  expiredDateLabel = null,
+  renewHref = "/pricing",
+}: TradeSetupCardProps) {
   if (!evaluation) {
     return (
       <div className="card p-8 animate-pulse text-center text-sm text-slate-400">
@@ -164,10 +173,19 @@ export function TradeSetupCard({ evaluation, isSubscribed }: TradeSetupCardProps
       {/* Freemium Paywall Gate Overlay */}
       {!isSubscribed && (
         <PaywallGateOverlay
-          heading="Unlock Real-Time Institutional Order Flow"
-          subtext="Subscribe to access zero-delay tick data, depth charts, and automated broker signals."
-          buttonText="Choose Your Plan"
-          pricingHref="/pricing"
+          isExpired={isExpired}
+          heading={
+            isExpired
+              ? "Your Pro Subscription Has Expired"
+              : "Unlock Real-Time Institutional Order Flow"
+          }
+          subtext={
+            isExpired
+              ? `Your Pro plan expired${expiredDateLabel ? ` on ${expiredDateLabel}` : ""} and signals are paused. Renew your payment to restore live trade setups immediately.`
+              : "Subscribe to access zero-delay tick data, depth charts, and automated broker signals."
+          }
+          buttonText={isExpired ? "Pay & Renew Pro Now" : "Choose Your Plan"}
+          pricingHref={isExpired ? renewHref : "/pricing"}
         />
       )}
     </section>
