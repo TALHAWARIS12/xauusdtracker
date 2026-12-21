@@ -84,14 +84,21 @@ export async function GET() {
   const feedProfitSum = allPosts.reduce((sum, p) => sum + p.profitUsd, 0);
   const historicalBaseProfit = 1426000;
 
-  return NextResponse.json({
-    posts: allPosts,
-    stats: {
-      totalProfitUsd: Math.round((historicalBaseProfit + feedProfitSum) * 100) / 100,
-      totalWinsCount: 2840 + combinedUserPosts.length,
-      averageRating: 4.9,
+  return NextResponse.json(
+    {
+      posts: allPosts,
+      stats: {
+        totalProfitUsd: Math.round((historicalBaseProfit + feedProfitSum) * 100) / 100,
+        totalWinsCount: 2840 + combinedUserPosts.length,
+        averageRating: 4.9,
+      },
     },
-  });
+    {
+      headers: {
+        "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+      },
+    }
+  );
 }
 
 export async function POST(request: NextRequest) {

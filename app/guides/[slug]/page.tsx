@@ -7,6 +7,7 @@ import { JsonLd } from "@/components/seo/JsonLd";
 import { GuidePageView } from "@/components/seo/GuidePageView";
 
 export const dynamicParams = false;
+export const revalidate = 3600;
 
 export function generateStaticParams() {
   return SEO_GUIDES.map((guide) => ({ slug: guide.slug }));

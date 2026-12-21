@@ -1,10 +1,33 @@
 import { NextResponse } from "next/server";
 
-export async function GET() {
+const CDN_CACHE_HEADERS = {
+  "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+} as const;
+
+const MEMORY_TTL_MS = 15_000;
+
+interface TickerPayload {
+  price: number;
+  stats24h: {
+    openPrice: number;
+    highPrice: number;
+    lowPrice: number;
+    volume: number;
+    quoteVolume?: number;
+    priceChangePercent?: number;
+  };
+  source: string;
+  timestamp: number;
+}
+
+let cachedTicker: { payload: TickerPayload; expiresAt: number } | null = null;
+let inFlightTicker: Promise<TickerPayload | null> | null = null;
+
+async function resolveUpstreamTicker(): Promise<TickerPayload | null> {
   // 1. Try Binance Futures Official Ticker (XAUUSDT)
   try {
     const res = await fetch("https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=XAUUSDT", {
-      next: { revalidate: 1 },
+      cache: "no-store",
       signal: AbortSignal.timeout(3000),
     });
     if (res.ok) {
@@ -18,7 +41,7 @@ export async function GET() {
       const pct = parseFloat(data.priceChangePercent);
 
       if (Number.isFinite(last) && last > 1000) {
-        return NextResponse.json({
+        return {
           price: last,
           stats24h: {
             openPrice: open,
@@ -30,7 +53,7 @@ export async function GET() {
           },
           source: "Binance Futures Official (XAUUSDT)",
           timestamp: Date.now(),
-        });
+        };
       }
     }
   } catch (err) {
@@ -46,7 +69,7 @@ export async function GET() {
         symbols: { tickers: ["OANDA:XAUUSD", "TVC:GOLD"] },
         columns: ["bid", "ask", "close", "open", "high", "low", "volume", "change"],
       }),
-      next: { revalidate: 1 },
+      cache: "no-store",
       signal: AbortSignal.timeout(3000),
     });
 
@@ -68,7 +91,7 @@ export async function GET() {
             : close;
 
         if (Number.isFinite(livePrice) && livePrice > 1000) {
-          return NextResponse.json({
+          return {
             price: livePrice,
             stats24h: {
               openPrice: Number.isFinite(open) && open > 0 ? open : livePrice,
@@ -78,7 +101,7 @@ export async function GET() {
             },
             source: "TradingView Institutional Spot (OANDA / TVC)",
             timestamp: Date.now(),
-          });
+          };
         }
       }
     }
@@ -86,12 +109,12 @@ export async function GET() {
     console.warn("Server API: TradingView ticker unavailable, trying Bybit...", err);
   }
 
-  // 2. Try Bybit XAUUSDT Linear Ticker
+  // 3. Try Bybit XAUUSDT Linear Ticker
   try {
     const res = await fetch(
       "https://api.bybit.com/v5/market/tickers?category=linear&symbol=XAUUSDT",
       {
-        next: { revalidate: 1 },
+        cache: "no-store",
         signal: AbortSignal.timeout(3000),
       }
     );
@@ -99,7 +122,6 @@ export async function GET() {
       const data = await res.json();
       const t = data?.result?.list?.[0];
       if (t) {
-        // Bybit indexPrice tracks the exact institutional spot gold price
         const lastPrice = parseFloat(t.indexPrice) || parseFloat(t.lastPrice);
         const prevPrice24h = parseFloat(t.prevPrice24h) || lastPrice;
         const highPrice24h = parseFloat(t.highPrice24h) || lastPrice;
@@ -107,7 +129,7 @@ export async function GET() {
         const volume24h = parseFloat(t.volume24h) || 0;
 
         if (Number.isFinite(lastPrice) && lastPrice > 1000) {
-          return NextResponse.json({
+          return {
             price: Number(lastPrice.toFixed(2)),
             stats24h: {
               openPrice: Number(prevPrice24h.toFixed(2)),
@@ -117,23 +139,23 @@ export async function GET() {
             },
             source: "Bybit Institutional Gold (XAUUSDT)",
             timestamp: Date.now(),
-          });
+          };
         }
       }
     }
   } catch (err) {
-    console.warn("Server API: Bybit ticker unavailable, trying Binance...", err);
+    console.warn("Server API: Bybit ticker unavailable, trying Binance Vision...", err);
   }
 
-  // 3. Try Binance Vision Mirror
+  // 4. Try Binance Vision Mirror (PAXGUSDT)
   try {
     const [priceRes, statsRes] = await Promise.all([
       fetch("https://data-api.binance.vision/api/v3/ticker/price?symbol=PAXGUSDT", {
-        next: { revalidate: 1 },
+        cache: "no-store",
         signal: AbortSignal.timeout(3000),
       }),
       fetch("https://data-api.binance.vision/api/v3/ticker/24hr?symbol=PAXGUSDT", {
-        next: { revalidate: 5 },
+        cache: "no-store",
         signal: AbortSignal.timeout(3000),
       }),
     ]);
@@ -159,29 +181,29 @@ export async function GET() {
       }
 
       if (Number.isFinite(lastPrice) && lastPrice > 1000) {
-        return NextResponse.json({
+        return {
           price: lastPrice,
           stats24h: stats,
           source: "Binance Bullion Engine (PAXG/USDT)",
           timestamp: Date.now(),
-        });
+        };
       }
     }
   } catch (err) {
-    console.warn("Server API: Binance ticker unavailable, trying GoldAPI...", err);
+    console.warn("Server API: Binance Vision ticker unavailable, trying GoldAPI...", err);
   }
 
-  // 4. Try GoldAPI Spot Gold
+  // 5. Try GoldAPI Spot Gold
   try {
     const res = await fetch("https://api.gold-api.com/price/XAU", {
-      next: { revalidate: 5 },
+      cache: "no-store",
       signal: AbortSignal.timeout(3000),
     });
     if (res.ok) {
       const data = await res.json();
       const price = parseFloat(data.price);
       if (Number.isFinite(price) && price > 1000) {
-        return NextResponse.json({
+        return {
           price,
           stats24h: {
             openPrice: Number((price * 0.996).toFixed(2)),
@@ -191,15 +213,37 @@ export async function GET() {
           },
           source: "Interbank Spot Gold Feed (Gold-API)",
           timestamp: Date.now(),
-        });
+        };
       }
     }
   } catch (err) {
     console.warn("Server API: GoldAPI unavailable:", err);
   }
 
+  return null;
+}
+
+export async function GET() {
+  const now = Date.now();
+  if (cachedTicker && cachedTicker.expiresAt > now) {
+    return NextResponse.json(cachedTicker.payload, { headers: CDN_CACHE_HEADERS });
+  }
+
+  if (!inFlightTicker) {
+    inFlightTicker = resolveUpstreamTicker().finally(() => {
+      inFlightTicker = null;
+    });
+  }
+
+  const payload = await inFlightTicker;
+
+  if (payload) {
+    cachedTicker = { payload, expiresAt: Date.now() + MEMORY_TTL_MS };
+    return NextResponse.json(payload, { headers: CDN_CACHE_HEADERS });
+  }
+
   return NextResponse.json(
     { error: "Unable to retrieve real-time spot price from upstream providers" },
-    { status: 502 }
+    { status: 502, headers: { "Cache-Control": "no-store" } }
   );
 }

@@ -72,11 +72,6 @@ export async function grantManualVip(
     }
   );
 
-  revalidatePath("/admin");
-  revalidatePath("/terminal");
-  revalidatePath("/dashboard");
-  revalidatePath("/account");
-
   return { success: true };
 }
 
@@ -104,11 +99,6 @@ export async function revokeVip(userId: string, reason?: string) {
     }
   );
 
-  revalidatePath("/admin");
-  revalidatePath("/terminal");
-  revalidatePath("/dashboard");
-  revalidatePath("/account");
-
   return { success: true };
 }
 
@@ -135,8 +125,6 @@ export async function adminResetPassword(
     userId,
     { customPassword }
   );
-
-  revalidatePath("/admin");
 
   return {
     success: true,
@@ -166,14 +154,6 @@ export async function approveManualPayment(paymentId: string, note?: string) {
     { note }
   );
 
-  revalidatePath("/admin");
-  revalidatePath("/terminal");
-  revalidatePath("/dashboard");
-  revalidatePath("/account");
-  revalidatePath("/pricing");
-  revalidatePath("/checkout");
-  revalidatePath("/payment/status");
-
   return {
     success: true,
     email: result.email,
@@ -200,9 +180,6 @@ export async function rejectManualPayment(paymentId: string, reason?: string) {
     paymentId,
     reason
   );
-
-  revalidatePath("/admin");
-  revalidatePath("/payment/status");
 
   return {
     success: true,
@@ -238,14 +215,6 @@ export async function approveManualPaymentByEmail(input: {
     validated
   );
 
-  revalidatePath("/admin");
-  revalidatePath("/terminal");
-  revalidatePath("/dashboard");
-  revalidatePath("/account");
-  revalidatePath("/pricing");
-  revalidatePath("/checkout");
-  revalidatePath("/payment/status");
-
   return {
     success: true,
     email: result.email,
@@ -276,10 +245,6 @@ export async function updateUserAccountAction(
     validated
   );
 
-  revalidatePath("/admin");
-  revalidatePath("/dashboard");
-  revalidatePath("/account");
-
   return { success: true, ...result };
 }
 
@@ -297,7 +262,6 @@ export async function reconcileExpiredSubscriptionsAction(reason?: string) {
     reason
   );
 
-  revalidatePath("/admin");
   return { success: true, ...result };
 }
 
@@ -324,10 +288,6 @@ export async function refundPaymentAction(
     validated
   );
 
-  revalidatePath("/admin");
-  revalidatePath("/dashboard");
-  revalidatePath("/account");
-
   return result;
 }
 
@@ -349,9 +309,6 @@ export async function updateReferralStatusAction(
     referralId,
     validated
   );
-
-  revalidatePath("/admin");
-  revalidatePath("/account");
 
   return { success: true, ...result };
 }
@@ -382,9 +339,7 @@ export async function updatePlanAction(
     validated
   );
 
-  revalidatePath("/admin");
   revalidatePath("/pricing");
-  revalidatePath("/checkout");
 
   return { success: true, plan: result };
 }
@@ -410,9 +365,7 @@ export async function updateSystemSettingsAction(input: {
     reason: validated.reason,
   });
 
-  revalidatePath("/admin");
   revalidatePath("/pricing");
-  revalidatePath("/checkout");
 
   return { success: true, settings: updated };
 }
@@ -443,8 +396,6 @@ export async function moderateTradeSetupAction(
       setupId,
       input.reason
     );
-    revalidatePath("/admin");
-    revalidatePath("/dashboard");
     revalidatePath("/");
     return { success: true, ...res };
   }
@@ -462,7 +413,5 @@ export async function moderateTradeSetupAction(
     validated
   );
 
-  revalidatePath("/admin");
-  revalidatePath("/dashboard");
   return { success: true, setup: res };
 }

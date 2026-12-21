@@ -1,6 +1,5 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { revalidatePath } from "next/cache";
 import { revokeAllExpiredSubscriptions } from "@/lib/subscription";
 import { requireAdmin } from "@/lib/admin/auth";
 
@@ -65,16 +64,6 @@ async function handleRevokeCron(req: NextRequest) {
       actorEmail: authResult.actorEmail,
       adminUserId: authResult.adminUserId ?? null,
     });
-
-    if (result.revokedCount > 0) {
-      try {
-        revalidatePath("/admin");
-        revalidatePath("/dashboard");
-        revalidatePath("/account");
-      } catch {
-        // Non-fatal in non-Next runtime contexts (e.g. unit tests)
-      }
-    }
 
     return NextResponse.json(
       {

@@ -8,6 +8,10 @@ import { handleSignOut } from "@/actions/auth-actions";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 import { ONBOARDING_OPEN_EVENT } from "@/components/onboarding/OnboardingTour";
 import { clearAllSessionProgress } from "@/lib/onboarding/client";
+import {
+  setClientAuthHint,
+  useClientSubscription,
+} from "@/hooks/useClientSubscription";
 
 interface HeaderProps {
   session?: {
@@ -24,21 +28,51 @@ interface HeaderProps {
 
 export function Header({
   session,
-  isPro = false,
-  isExpired = false,
-  renewPlanId = null,
+  isPro,
+  isExpired,
+  renewPlanId,
 }: HeaderProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const clientSub = useClientSubscription(
+    session?.user
+      ? {
+          authenticated: true,
+          userId: session.user.id ?? null,
+          email: session.user.email ?? null,
+          role: session.user.role ?? "USER",
+          isSubscribed: Boolean(isPro),
+          isExpired: Boolean(isExpired),
+          previousPlanId: renewPlanId ?? null,
+        }
+      : undefined
+  );
+
+  const effectiveUser = session?.user
+    ? session.user
+    : clientSub.authenticated
+    ? {
+        id: clientSub.userId ?? undefined,
+        email: clientSub.email,
+        role: clientSub.role ?? "USER",
+      }
+    : null;
+
+  const effectiveIsPro = isPro ?? clientSub.isSubscribed;
+  const effectiveIsExpired = isExpired ?? clientSub.isExpired;
+  const effectiveRenewPlanId = renewPlanId ?? clientSub.previousPlanId;
+
   const navRoutes = [
-    { label: "Overview", href: "/" },
-    { label: "Dashboard", href: "/dashboard" },
-    { label: "Pricing", href: "/pricing" },
-    { label: "Reviews", href: "/#reviews" },
-    { label: "Trader Profits", href: "/#wins" },
-    ...(session?.user ? [{ label: "Account", href: "/account" }] : []),
-    ...(session?.user?.role === "ADMIN" ? [{ label: "Admin", href: "/admin" }] : []),
+    { label: "Overview", href: "/", prefetch: true },
+    { label: "Dashboard", href: "/dashboard", prefetch: false },
+    { label: "Pricing", href: "/pricing", prefetch: true },
+    { label: "Reviews", href: "/#reviews", prefetch: false },
+    { label: "Trader Profits", href: "/#wins", prefetch: false },
+    ...(effectiveUser ? [{ label: "Account", href: "/account", prefetch: false }] : []),
+    ...(effectiveUser?.role === "ADMIN"
+      ? [{ label: "Admin", href: "/admin", prefetch: false }]
+      : []),
   ];
 
   const isActive = (href: string) => {
@@ -46,7 +80,7 @@ export function Header({
     return href === "/" ? pathname === "/" : pathname.startsWith(href);
   };
 
-  const initials = (session?.user?.email ?? "?").slice(0, 1).toUpperCase();
+  const initials = (effectiveUser?.email ?? "?").slice(0, 1).toUpperCase();
   const isOnDashboard = pathname.startsWith("/dashboard");
 
   const handleOpenGuideClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -55,6 +89,11 @@ export function Header({
       e.preventDefault();
       window.dispatchEvent(new CustomEvent(ONBOARDING_OPEN_EVENT));
     }
+  };
+
+  const handleClientSignOut = () => {
+    clearAllSessionProgress();
+    setClientAuthHint(false);
   };
 
   return (
@@ -84,6 +123,7 @@ export function Header({
             <Link
               key={route.href}
               href={route.href}
+              prefetch={route.prefetch}
               id={`nav-${route.label.toLowerCase()}`}
               className={`relative rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                 isActive(route.href) ? "text-white" : "text-slate-400 hover:text-white"
@@ -101,6 +141,7 @@ export function Header({
         <div className="flex items-center gap-2">
           <Link
             href="/dashboard?guide=1"
+            prefetch={false}
             onClick={handleOpenGuideClick}
             className="btn-ghost px-2.5 py-2 text-slate-400 hover:text-gold-300"
             title="Dashboard Guide"
@@ -111,14 +152,15 @@ export function Header({
             <span className="hidden lg:inline text-xs font-medium">Guide</span>
           </Link>
 
-          {isPro ? (
+          {effectiveIsPro ? (
             <span className="badge-pro" id="header-pro-badge" title="Your Pro access is active">
               <Crown className="h-3.5 w-3.5" />
               PRO MEMBER
             </span>
-          ) : isExpired ? (
+          ) : effectiveIsExpired ? (
             <Link
-              href={`/checkout?plan=${encodeURIComponent(renewPlanId === "yearly" ? "yearly" : "monthly")}&renew=1`}
+              href={`/checkout?plan=${encodeURIComponent(effectiveRenewPlanId === "yearly" ? "yearly" : "monthly")}&renew=1`}
+              prefetch={false}
               className="inline-flex items-center gap-1.5 rounded-full border border-bear-400/50 bg-bear-500/15 px-3 py-1.5 text-xs font-bold text-bear-200 hover:bg-bear-500/25 hover:text-white transition shadow-[0_0_16px_rgba(248,113,113,0.2)]"
               id="header-renew-expired"
               title="Your subscription has expired. Pay now to restore Pro access."
@@ -133,19 +175,20 @@ export function Header({
             </Link>
           )}
 
-          {session?.user ? (
+          {effectiveUser ? (
             <div className="hidden items-center gap-2 md:flex">
               <Link
                 href="/account"
+                prefetch={false}
                 className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] py-1 pl-1 pr-3 text-sm text-slate-200 transition hover:border-white/20"
-                title={session.user.email ?? undefined}
+                title={effectiveUser.email ?? undefined}
               >
                 <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-gold-300 to-gold-600 text-xs font-bold text-ink-950">
                   {initials}
                 </span>
-                <span className="max-w-[140px] truncate">{session.user.email}</span>
+                <span className="max-w-[140px] truncate">{effectiveUser.email}</span>
               </Link>
-              <form action={handleSignOut} onSubmit={() => clearAllSessionProgress()}>
+              <form action={handleSignOut} onSubmit={handleClientSignOut}>
                 <button type="submit" className="btn-ghost" title="Sign out" id="header-signout">
                   <LogOut className="h-4 w-4" />
                   <span className="sr-only">Sign out</span>
@@ -185,6 +228,7 @@ export function Header({
               <Link
                 key={route.href}
                 href={route.href}
+                prefetch={route.prefetch}
                 onClick={() => setMobileOpen(false)}
                 className={`rounded-lg px-3 py-2.5 text-sm font-medium ${
                   isActive(route.href) ? "bg-white/[0.06] text-white" : "text-slate-300"
@@ -193,9 +237,10 @@ export function Header({
                 {route.label}
               </Link>
             ))}
-            {isExpired && !isPro && (
+            {effectiveIsExpired && !effectiveIsPro && (
               <Link
-                href={`/checkout?plan=${encodeURIComponent(renewPlanId === "yearly" ? "yearly" : "monthly")}&renew=1`}
+                href={`/checkout?plan=${encodeURIComponent(effectiveRenewPlanId === "yearly" ? "yearly" : "monthly")}&renew=1`}
+                prefetch={false}
                 onClick={() => setMobileOpen(false)}
                 className="flex items-center gap-2 rounded-lg border border-bear-400/40 bg-bear-500/15 px-3 py-2.5 text-sm font-bold text-bear-200"
                 id="mobile-renew-expired"
@@ -206,6 +251,7 @@ export function Header({
             )}
             <Link
               href="/dashboard?guide=1"
+              prefetch={false}
               onClick={handleOpenGuideClick}
               className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium text-gold-300 hover:bg-white/[0.04]"
               id="mobile-dashboard-guide"
@@ -214,8 +260,8 @@ export function Header({
               Dashboard Guide
             </Link>
             <div className="mt-2 flex gap-2 border-t border-white/[0.06] pt-3">
-              {session?.user ? (
-                <form action={handleSignOut} onSubmit={() => clearAllSessionProgress()} className="w-full">
+              {effectiveUser ? (
+                <form action={handleSignOut} onSubmit={handleClientSignOut} className="w-full">
                   <button type="submit" className="btn-secondary w-full">
                     <LogOut className="h-4 w-4" /> Sign out
                   </button>

@@ -21,6 +21,7 @@ import {
   ProfitPost,
   TraderReview,
 } from "@/lib/community/reviews-and-wins";
+import { useClientSubscription } from "@/hooks/useClientSubscription";
 
 interface ReviewsAndProfitWallProps {
   userEmail?: string | null;
@@ -29,6 +30,46 @@ interface ReviewsAndProfitWallProps {
 
 const LOCAL_STORAGE_WINS_KEY = "xauusd_community_user_wins_v2";
 const LOCAL_STORAGE_LIKED_KEY = "xauusd_community_liked_ids_v2";
+const WINS_CACHE_TTL_MS = 60_000;
+
+let sharedWinsCache: {
+  posts: ProfitPost[];
+  stats?: { totalProfitUsd?: number; totalWinsCount?: number };
+  expiresAt: number;
+} | null = null;
+let inFlightWinsPromise: Promise<{
+  posts?: ProfitPost[];
+  stats?: { totalProfitUsd?: number; totalWinsCount?: number };
+} | null> | null = null;
+
+async function fetchCommunityWinsCached() {
+  if (sharedWinsCache && sharedWinsCache.expiresAt > Date.now()) {
+    return sharedWinsCache;
+  }
+  if (!inFlightWinsPromise) {
+    inFlightWinsPromise = (async () => {
+      try {
+        const res = await fetch("/api/community/wins");
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (Array.isArray(data?.posts)) {
+          sharedWinsCache = {
+            posts: data.posts,
+            stats: data.stats,
+            expiresAt: Date.now() + WINS_CACHE_TTL_MS,
+          };
+          return sharedWinsCache;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        inFlightWinsPromise = null;
+      }
+    })();
+  }
+  return inFlightWinsPromise;
+}
 
 function formatRelativeTime(isoString: string): string {
   const timestamp = new Date(isoString).getTime();
@@ -55,9 +96,12 @@ function formatBigUsd(amount: number): string {
 const QUICK_PROFIT_PRESETS = [500, 1250, 2500, 5000, 10000, 25000];
 
 export function ReviewsAndProfitWall({
-  userEmail,
-  isSubscribed = false,
+  userEmail: userEmailProp,
+  isSubscribed: isSubscribedProp,
 }: ReviewsAndProfitWallProps) {
+  const clientSub = useClientSubscription();
+  const userEmail = userEmailProp ?? clientSub.email;
+  const isSubscribed = isSubscribedProp ?? clientSub.isSubscribed;
   // Reviews filter state
   const [reviewFilter, setReviewFilter] = useState<
     "all" | "prop" | "scalper" | "orderflow"
@@ -115,35 +159,32 @@ export function ReviewsAndProfitWall({
       } catch {}
 
       try {
-        const res = await fetch("/api/community/wins", { cache: "no-store" });
-        if (res.ok) {
-          const data = await res.json();
-          if (active && Array.isArray(data.posts)) {
-            const validServerPosts = data.posts.filter(
-              (p: ProfitPost) => Number(p?.profitUsd) > 0
+        const data = await fetchCommunityWinsCached();
+        if (active && data && Array.isArray(data.posts)) {
+          const validServerPosts = data.posts.filter(
+            (p: ProfitPost) => Number(p?.profitUsd) > 0
+          );
+          const serverIds = new Set(validServerPosts.map((p: ProfitPost) => p.id));
+          const merged = [
+            ...localPosts.filter((p) => !serverIds.has(p.id)),
+            ...validServerPosts,
+          ];
+          setPosts(merged);
+          if (data.stats?.totalProfitUsd) {
+            const extraLocalProfit = localPosts
+              .filter((p) => !serverIds.has(p.id))
+              .reduce((acc, p) => acc + (Number(p.profitUsd) || 0), 0);
+            setTotalCommunityProfit(
+              data.stats.totalProfitUsd + extraLocalProfit
             );
-            const serverIds = new Set(validServerPosts.map((p: ProfitPost) => p.id));
-            const merged = [
-              ...localPosts.filter((p) => !serverIds.has(p.id)),
-              ...validServerPosts,
-            ];
-            setPosts(merged);
-            if (data.stats?.totalProfitUsd) {
-              const extraLocalProfit = localPosts
-                .filter((p) => !serverIds.has(p.id))
-                .reduce((acc, p) => acc + (Number(p.profitUsd) || 0), 0);
-              setTotalCommunityProfit(
-                data.stats.totalProfitUsd + extraLocalProfit
-              );
-            }
-            if (data.stats?.totalWinsCount) {
-              setTotalWinsCount(
-                data.stats.totalWinsCount +
-                  localPosts.filter((p) => !serverIds.has(p.id)).length
-              );
-            }
-            return;
           }
+          if (data.stats?.totalWinsCount) {
+            setTotalWinsCount(
+              data.stats.totalWinsCount +
+                localPosts.filter((p) => !serverIds.has(p.id)).length
+            );
+          }
+          return;
         }
       } catch {}
 

@@ -16,6 +16,10 @@ import {
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useMarketData } from "@/hooks/useMarketData";
+import {
+  hydrateClientSubscription,
+  refreshClientSubscription,
+} from "@/hooks/useClientSubscription";
 import { deriveTerminalModel } from "@/lib/market/terminal-model";
 import { evaluateTradeSetup } from "@/lib/market/setup-engine";
 import { evaluateMarketContext } from "@/lib/market/indicators";
@@ -112,18 +116,51 @@ export function DashboardClient({
   const renewPlanKey = previousPlanId === "yearly" ? "yearly" : "monthly";
   const renewHref = `/checkout?plan=${renewPlanKey}&renew=1`;
 
-  // Sync live subscription status from database (catches real-time expiration even if tab stays open)
-  const refreshSubscriptionStatus = useCallback(async () => {
-    if (!userId) return;
-    try {
-      const res = await fetch("/api/subscription/status", {
-        cache: "no-store",
-      });
-      if (!res.ok) return;
-      const data = await res.json();
+  const isSubscribedRef = useRef<boolean>(isSubscribed);
+  isSubscribedRef.current = isSubscribed;
+
+  // Seed shared client subscription store from Server Component props (0 extra API calls)
+  useEffect(() => {
+    hydrateClientSubscription({
+      authenticated: Boolean(userId),
+      userId,
+      email: userEmail ?? null,
+      isSubscribed: initialSubscribed,
+      isExpired: initialExpired,
+      planName: initialPlanName,
+      previousPlanId: initialPreviousPlanId,
+      currentPeriodEnd: initialPeriodEnd,
+      daysExpired: initialDaysExpired,
+      daysRemaining: initialDaysRemaining,
+    });
+  }, [
+    userId,
+    userEmail,
+    initialSubscribed,
+    initialExpired,
+    initialPlanName,
+    initialPreviousPlanId,
+    initialPeriodEnd,
+    initialDaysExpired,
+    initialDaysRemaining,
+  ]);
+
+  // Sync live subscription status via shared deduplicated store (>=60s cooldown + visibility check)
+  const refreshSubscriptionStatus = useCallback(
+    async (force = false) => {
+      if (!userId) return;
+      if (
+        !force &&
+        typeof document !== "undefined" &&
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+
+      const data = await refreshClientSubscription({ force });
       if (!data.authenticated) return;
 
-      const wasSubscribed = isSubscribed;
+      const wasSubscribed = isSubscribedRef.current;
       setIsSubscribed(Boolean(data.isSubscribed));
       setIsExpired(Boolean(data.isExpired));
       setPlanName(data.planName ?? null);
@@ -132,14 +169,12 @@ export function DashboardClient({
       setDaysExpired(data.daysExpired ?? null);
       setDaysRemaining(data.daysRemaining ?? null);
 
-      // If their subscription just expired live during this session, immediately alert them!
       if (wasSubscribed && !data.isSubscribed && data.isExpired) {
         setShowExpiredModal(true);
       }
-    } catch {
-      // Network hiccup: keep current verified state
-    }
-  }, [userId, isSubscribed]);
+    },
+    [userId]
+  );
 
   // Show expired modal once per browser session when landing on dashboard with an expired subscription
   useEffect(() => {
@@ -168,25 +203,29 @@ export function DashboardClient({
     } catch {}
   };
 
-  // Re-verify subscription when tab regains focus, every 5 minutes, and right at expiry timestamp
+  // Re-verify subscription when tab regains focus (>=60s cooldown), every 5 minutes while visible, and right at expiry timestamp
   useEffect(() => {
     if (!userId) return;
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
-        refreshSubscriptionStatus();
+        void refreshSubscriptionStatus(false);
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
 
-    const pollInterval = window.setInterval(refreshSubscriptionStatus, 5 * 60 * 1000);
+    const pollInterval = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshSubscriptionStatus(false);
+      }
+    }, 5 * 60 * 1000);
 
     let expiryTimeout: number | undefined;
     if (isSubscribed && periodEndIso) {
       const msUntilExpiry = new Date(periodEndIso).getTime() - Date.now();
       if (msUntilExpiry > 0 && msUntilExpiry < 24 * 60 * 60 * 1000) {
         expiryTimeout = window.setTimeout(
-          refreshSubscriptionStatus,
+          () => void refreshSubscriptionStatus(true),
           msUntilExpiry + 1500
         );
       }

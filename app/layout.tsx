@@ -5,8 +5,6 @@ import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { SupportWidget } from "@/components/support/SupportWidget";
 import { VisitorTracker } from "@/components/analytics/VisitorTracker";
-import { auth } from "@/auth";
-import { getUserSubscription } from "@/lib/subscription";
 import { DEFAULT_OG_IMAGE, PUBLIC_ROUTE_SEO, SITE_NAME, SITE_URL } from "@/lib/seo";
 import { buildGlobalGraphSchema } from "@/lib/schema";
 import { JsonLd } from "@/components/seo/JsonLd";
@@ -85,18 +83,11 @@ export const viewport: Viewport = {
 
 const globalSchema = buildGlobalGraphSchema();
 
-export default async function RootLayout({
+export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  let session = null;
-  try {
-    session = await auth();
-  } catch {}
-
-  const subInfo = await getUserSubscription(session?.user?.id);
-
   return (
     <html
       lang="en"
@@ -106,12 +97,7 @@ export default async function RootLayout({
         <JsonLd id="schema-global" data={globalSchema} />
       </head>
       <body className="flex min-h-screen flex-col">
-        <Header
-          session={session}
-          isPro={subInfo.isSubscribed}
-          isExpired={subInfo.isExpired}
-          renewPlanId={subInfo.previousPlanId}
-        />
+        <Header />
         <main className="flex flex-1 flex-col">{children}</main>
         <Footer />
         <SupportWidget />

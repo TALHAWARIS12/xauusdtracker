@@ -152,6 +152,7 @@ export async function handleSignOut() {
     const cookieStore = await cookies();
     cookieStore.delete("sandbox_pro");
     cookieStore.delete("pro_access");
+    cookieStore.delete("xauusd_logged_in");
   } catch {}
   await signOut({ redirectTo: "/login" });
 }
@@ -228,6 +229,16 @@ export async function loginUser(
       error: "Invalid access credentials. Terminal clearance rejected.",
     };
   }
+
+  try {
+    const cookieStore = await cookies();
+    cookieStore.set("xauusd_logged_in", "1", {
+      path: "/",
+      maxAge: 7 * 24 * 60 * 60,
+      sameSite: "lax",
+      httpOnly: false,
+    });
+  } catch {}
 
   const rawCallback = formData.get("callbackUrl");
   const safeCallback =

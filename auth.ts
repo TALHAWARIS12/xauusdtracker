@@ -11,7 +11,7 @@ const credentialsSchema = z.object({
   password: z.string().min(1, "Password is required").max(72),
 });
 
-const DB_SESSION_REVALIDATE_MS = 60_000; // Re-verify user status/role/tokenVersion every 60s
+const DB_SESSION_REVALIDATE_MS = 5 * 60_000; // Re-verify user status/role/tokenVersion every 5m
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,

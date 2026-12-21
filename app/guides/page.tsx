@@ -6,6 +6,8 @@ import { buildPublicMetadata, PUBLIC_ROUTE_SEO } from "@/lib/seo";
 import { buildGuidesIndexSchema } from "@/lib/schema";
 import { JsonLd } from "@/components/seo/JsonLd";
 
+export const revalidate = 3600;
+
 export const metadata: Metadata = buildPublicMetadata(PUBLIC_ROUTE_SEO.guides);
 
 const guidesIndexSchema = buildGuidesIndexSchema(SEO_GUIDES);
@@ -79,7 +81,7 @@ export default function GuidesIndexPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-3 shrink-0">
-          <Link href="/dashboard" className="btn-primary px-5 py-2.5 text-xs font-semibold shadow-gold">
+          <Link href="/dashboard" prefetch={false} className="btn-primary px-5 py-2.5 text-xs font-semibold shadow-gold">
             <span>Launch Dashboard</span>
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>

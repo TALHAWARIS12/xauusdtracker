@@ -45,10 +45,10 @@ export function Footer() {
         <nav aria-label="Product">
           <p className="mb-3 font-display text-xs font-semibold uppercase tracking-wider text-slate-500">Product</p>
           <ul className="space-y-2 text-sm">
-            <li><Link href="/dashboard" className="text-slate-300 transition hover:text-white">Live Dashboard</Link></li>
+            <li><Link href="/dashboard" prefetch={false} className="text-slate-300 transition hover:text-white">Live Dashboard</Link></li>
             <li><Link href="/pricing" className="text-slate-300 transition hover:text-white">Pricing</Link></li>
             <li><Link href="/guides" className="text-slate-300 transition hover:text-white">Trading Guides</Link></li>
-            <li><Link href="/account" className="text-slate-300 transition hover:text-white">My Account</Link></li>
+            <li><Link href="/account" prefetch={false} className="text-slate-300 transition hover:text-white">My Account</Link></li>
           </ul>
         </nav>
 

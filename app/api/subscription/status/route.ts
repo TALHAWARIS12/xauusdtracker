@@ -12,29 +12,35 @@ export async function GET() {
   try {
     const session = await auth();
     if (!session?.user?.id) {
-      return NextResponse.json(
-        {
-          authenticated: false,
-          isSubscribed: false,
-          isExpired: false,
-          status: "INACTIVE",
-          planId: null,
-          previousPlanId: null,
-          planName: null,
-          currentPeriodEnd: null,
-          daysExpired: null,
-          daysRemaining: null,
-        },
-        { headers: { "Cache-Control": "no-store, max-age=0" } }
-      );
-    }
-
-    const sub = await getUserSubscription(session.user.id);
-
     return NextResponse.json(
       {
-        authenticated: true,
-        isSubscribed: sub.isSubscribed,
+        authenticated: false,
+        userId: null,
+        email: null,
+        role: null,
+        isSubscribed: false,
+        isExpired: false,
+        status: "INACTIVE",
+        planId: null,
+        previousPlanId: null,
+        planName: null,
+        currentPeriodEnd: null,
+        daysExpired: null,
+        daysRemaining: null,
+      },
+      { headers: { "Cache-Control": "no-store, max-age=0" } }
+    );
+  }
+
+  const sub = await getUserSubscription(session.user.id);
+
+  return NextResponse.json(
+    {
+      authenticated: true,
+      userId: session.user.id,
+      email: session.user.email ?? null,
+      role: session.user.role ?? "USER",
+      isSubscribed: sub.isSubscribed,
         isExpired: sub.isExpired,
         status: sub.status,
         planId: sub.planId,

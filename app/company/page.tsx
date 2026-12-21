@@ -16,6 +16,8 @@ import { buildPublicMetadata, PUBLIC_ROUTE_SEO } from "@/lib/seo";
 import { buildLegalPageSchema } from "@/lib/schema";
 import { JsonLd } from "@/components/seo/JsonLd";
 
+export const revalidate = 3600;
+
 export const metadata: Metadata = buildPublicMetadata(PUBLIC_ROUTE_SEO.company);
 
 const companySchema = buildLegalPageSchema({

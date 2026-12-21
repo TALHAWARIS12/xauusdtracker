@@ -4,8 +4,21 @@ import { NextResponse } from "next/server";
 
 const { auth } = NextAuth(authConfig);
 
+const STATIC_ASSET_EXT_REGEX =
+  /\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|css|js|map|woff2?|ttf|eot|txt|xml)$/i;
+
 export default auth((req) => {
   const { pathname } = req.nextUrl;
+
+  // Belt-and-suspenders guard: never execute auth middleware on static assets or Next internals
+  if (
+    pathname.startsWith("/_next/") ||
+    pathname === "/favicon.ico" ||
+    STATIC_ASSET_EXT_REGEX.test(pathname)
+  ) {
+    return NextResponse.next();
+  }
+
   const sessionUser = req.auth?.user;
   const isLoggedIn = Boolean(sessionUser?.id);
   const userRole = sessionUser?.role;
@@ -92,5 +105,11 @@ export default auth((req) => {
 });
 
 export const config = {
-  matcher: ["/admin/:path*", "/account/:path*", "/api/admin/:path*"],
+  matcher: [
+    "/admin",
+    "/admin/((?!_next/static|_next/image|favicon\\.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|css|js|map|woff2?|ttf)$).*)",
+    "/account",
+    "/account/((?!_next/static|_next/image|favicon\\.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|css|js|map|woff2?|ttf)$).*)",
+    "/api/admin/:path*",
+  ],
 };

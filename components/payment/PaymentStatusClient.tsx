@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -118,34 +118,61 @@ export function PaymentStatusClient({
     }
   }, [orderId, invoiceId, urlStatus]);
 
-  // Initial fetch and automatic polling
-  useEffect(() => {
-    fetchStatus();
-
-    const interval = setInterval(() => {
-      setPollCount((prev) => {
-        if (prev < 100) {
-          fetchStatus();
-          return prev + 1;
-        }
-        return prev;
-      });
-    }, 3000);
-
-    return () => clearInterval(interval);
-  }, [fetchStatus]);
-
-  const handleManualRefresh = async () => {
-    setIsRefreshing(true);
-    await fetchStatus();
-    setTimeout(() => setIsRefreshing(false), 500);
-  };
+  const lastCheckedAtRef = useRef<number>(0);
 
   const isPaybill =
     details?.provider === "PAYBILL" ||
     details?.provider === "MANUAL" ||
     provider === "paybill" ||
     provider === "PAYBILL";
+
+  // Initial fetch on mount / order ID resolution
+  useEffect(() => {
+    lastCheckedAtRef.current = Date.now();
+    void fetchStatus();
+  }, [fetchStatus]);
+
+  // Automatic visibility-aware polling (30s for automated gateways, 60s for manual Paybill; stops on terminal states)
+  useEffect(() => {
+    if (displayState === "SUCCESS" || displayState === "FAILED") {
+      return;
+    }
+
+    const pollIntervalMs = isPaybill ? 60_000 : 30_000;
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      setPollCount((prev) => {
+        if (prev >= 30) return prev;
+        lastCheckedAtRef.current = Date.now();
+        void fetchStatus();
+        return prev + 1;
+      });
+    }, pollIntervalMs);
+
+    const handleVisibility = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastCheckedAtRef.current >= 30_000
+      ) {
+        lastCheckedAtRef.current = Date.now();
+        void fetchStatus();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [fetchStatus, displayState, isPaybill]);
+
+  const handleManualRefresh = async () => {
+    setIsRefreshing(true);
+    lastCheckedAtRef.current = Date.now();
+    await fetchStatus();
+    setTimeout(() => setIsRefreshing(false), 500);
+  };
 
   const isIntaSend =
     !isPaybill &&

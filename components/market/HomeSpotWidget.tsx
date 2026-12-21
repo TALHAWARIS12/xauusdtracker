@@ -1,13 +1,15 @@
 "use client";
 
 import { useMarketData } from "@/hooks/useMarketData";
+import { useClientSubscription } from "@/hooks/useClientSubscription";
 import { GoldSpotCard } from "@/components/market/GoldSpotCard";
 
 interface HomeSpotWidgetProps {
   isPro?: boolean;
 }
 
-export function HomeSpotWidget({ isPro = false }: HomeSpotWidgetProps) {
+export function HomeSpotWidget({ isPro }: HomeSpotWidgetProps) {
   const market = useMarketData();
-  return <GoldSpotCard market={market} isPro={isPro} />;
+  const { isSubscribed } = useClientSubscription();
+  return <GoldSpotCard market={market} isPro={isPro ?? isSubscribed} />;
 }

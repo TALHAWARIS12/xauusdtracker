@@ -20,6 +20,14 @@ const TIMEFRAME_MINUTES: Record<ChartTimeframe, number> = {
   "15M": 15,
 };
 
+const BROWSER_CACHE_TTL_MS = 60_000;
+
+const browserCandlesCache = new Map<string, { candles: Candle[]; expiresAt: number }>();
+const browserCandlesInFlight = new Map<string, Promise<Candle[]>>();
+
+let browserStatsCache: { stats: Ticker24h; expiresAt: number } | null = null;
+let browserStatsInFlight: Promise<Ticker24h> | null = null;
+
 type BinanceRawKline = [
   number, // 0: Open time (ms)
   string, // 1: Open
@@ -108,7 +116,6 @@ export function generateFallbackCandles(
 
   for (let i = count - 1; i >= 0; i--) {
     const time = now - i * stepSeconds;
-    // Mean reversion + cyclical wave + bounded stochastic micro-structure
     const meanReversion = (basePrice - current) * 0.04;
     const wave = Math.sin(i / 8) * 1.4;
     const noise = (Math.random() - 0.49) * 2.0;
@@ -175,41 +182,14 @@ export function aggregateCandles(candles: Candle[], timeframeMinutes = 1): Candl
   return aggregated.sort((a, b) => a.time - b.time);
 }
 
-/**
- * Fetches historical candles for gold with multi-tier failover:
- * 1. Next.js internal API (/api/market/candles) if running in client browser
- * 2. Bybit XAUUSDT Linear Perpetual / Spot tracking institutional XAU/USD
- * 3. Binance Public Mirror / Primary PAXGUSDT (1:1 physical bullion)
- * 4. High-fidelity realistic fallback candles
- */
-export async function fetchHistoricalCandles(
-  timeframe: ChartTimeframe = "1M",
-  limit = 150
+async function fetchHistoricalCandlesUncached(
+  timeframe: ChartTimeframe,
+  requestedLimit: number,
+  isBrowser: boolean
 ): Promise<Candle[]> {
-  const isBrowser = typeof window !== "undefined";
-  const requestedLimit = Math.min(Math.max(limit, 30), 200);
-
-  // Tier 1 (Client): Internal Proxy API
-  if (isBrowser) {
-    try {
-      const res = await fetch(
-        `/api/market/candles?timeframe=${timeframe}&limit=${requestedLimit}`,
-        { cache: "no-store", signal: AbortSignal.timeout(3000) }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data?.candles) && data.candles.length >= 20) {
-          return data.candles;
-        }
-      }
-    } catch {
-      // Continue to direct exchange fetch
-    }
-  }
-
   const binanceInterval = BINANCE_INTERVAL[timeframe] || "1m";
 
-  // Tier 2: Binance Futures Official Klines (XAUUSDT)
+  // Tier 1: Binance Futures Official Klines (XAUUSDT) — direct CORS-enabled public endpoint
   try {
     const fapiUrl = `https://fapi.binance.com/fapi/v1/klines?symbol=XAUUSDT&interval=${binanceInterval}&limit=${requestedLimit}`;
     const res = await fetch(fapiUrl, {
@@ -234,11 +214,9 @@ export async function fetchHistoricalCandles(
         if (candles.length > 0) return candles;
       }
     }
-  } catch (fapiErr) {
-    console.warn("Binance Futures klines unavailable, trying Bybit...", fapiErr);
-  }
+  } catch {}
 
-  // Tier 3: Bybit Direct XAUUSDT Linear Klines
+  // Tier 2: Bybit Direct XAUUSDT Linear Klines
   const bybitInterval = BYBIT_INTERVAL[timeframe] || "1";
   const bybitUrl = `https://api.bybit.com/v5/market/kline?category=linear&symbol=XAUUSDT&interval=${bybitInterval}&limit=${requestedLimit}`;
 
@@ -254,11 +232,9 @@ export async function fetchHistoricalCandles(
         if (candles.length > 0) return candles;
       }
     }
-  } catch (bybitErr) {
-    console.warn("Bybit API klines unavailable, trying Binance Vision mirror...", bybitErr);
-  }
+  } catch {}
 
-  // Tier 4: Binance PAXGUSDT (Public Vision Mirror)
+  // Tier 3: Binance PAXGUSDT (Global Non-Geo-Blocked Public Vision Mirror)
   const mirrorBinanceUrl = `https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=${binanceInterval}&limit=${requestedLimit}`;
 
   try {
@@ -271,24 +247,36 @@ export async function fetchHistoricalCandles(
       const candles = parseBinanceKlines(data);
       if (candles.length > 0) return candles;
     }
-  } catch (mirrorErr) {
-    console.warn("Binance Vision mirror unavailable, trying primary Binance API...", mirrorErr);
-  }
+  } catch {}
 
-  // Tier 4: Binance Primary API
-  const primaryBinanceUrl = `https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=${binanceInterval}&limit=${requestedLimit}`;
-  try {
-    const res = await fetch(primaryBinanceUrl, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(3000),
-    });
-    if (res.ok) {
-      const data: BinanceRawKline[] = await res.json();
-      const candles = parseBinanceKlines(data);
-      if (candles.length > 0) return candles;
-    }
-  } catch {
-    console.warn("All external market candle feeds unreachable; activating high-fidelity fallback model.");
+  // Tier 4 (Browser Fallback Only): CDN-cached Next.js API (/api/market/candles)
+  if (isBrowser) {
+    try {
+      const res = await fetch(
+        `/api/market/candles?timeframe=${timeframe}&limit=${requestedLimit}`,
+        { signal: AbortSignal.timeout(3500) }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.candles) && data.candles.length >= 20) {
+          return data.candles;
+        }
+      }
+    } catch {}
+  } else {
+    // Server-side secondary Binance mirror fallback
+    const primaryBinanceUrl = `https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=${binanceInterval}&limit=${requestedLimit}`;
+    try {
+      const res = await fetch(primaryBinanceUrl, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(3000),
+      });
+      if (res.ok) {
+        const data: BinanceRawKline[] = await res.json();
+        const candles = parseBinanceKlines(data);
+        if (candles.length > 0) return candles;
+      }
+    } catch {}
   }
 
   // Tier 5: Fallback Candles
@@ -296,30 +284,50 @@ export async function fetchHistoricalCandles(
 }
 
 /**
- * Fetches 24-hour high, low, open, volume stats for Gold
+ * Fetches historical candles for gold with direct public exchange feeds first,
+ * shared 60s in-memory + in-flight deduplication in the browser, and CDN-cached
+ * `/api/market/candles` only when direct exchange endpoints are blocked by firewall.
  */
-export async function fetch24hStats(): Promise<Ticker24h> {
+export async function fetchHistoricalCandles(
+  timeframe: ChartTimeframe = "1M",
+  limit = 150
+): Promise<Candle[]> {
   const isBrowser = typeof window !== "undefined";
+  const requestedLimit = Math.min(Math.max(limit, 30), 200);
 
-  // Tier 1 (Client): Internal Proxy API
-  if (isBrowser) {
-    try {
-      const res = await fetch("/api/market/ticker", {
-        cache: "no-store",
-        signal: AbortSignal.timeout(2500),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.stats24h) {
-          return data.stats24h;
-        }
-      }
-    } catch {
-      // Fall through to direct fetch
-    }
+  if (!isBrowser) {
+    return fetchHistoricalCandlesUncached(timeframe, requestedLimit, false);
   }
 
-  // Tier 2: Binance Futures Official Ticker (XAUUSDT)
+  const key = `${timeframe}:${requestedLimit}`;
+  const cached = browserCandlesCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.candles;
+  }
+
+  let pending = browserCandlesInFlight.get(key);
+  if (!pending) {
+    pending = fetchHistoricalCandlesUncached(timeframe, requestedLimit, true).then(
+      (candles) => {
+        if (candles.length > 0) {
+          browserCandlesCache.set(key, {
+            candles,
+            expiresAt: Date.now() + BROWSER_CACHE_TTL_MS,
+          });
+        }
+        return candles;
+      }
+    ).finally(() => {
+      browserCandlesInFlight.delete(key);
+    });
+    browserCandlesInFlight.set(key, pending);
+  }
+
+  return pending;
+}
+
+async function fetch24hStatsUncached(isBrowser: boolean): Promise<Ticker24h> {
+  // Tier 1: Binance Futures Official Ticker (XAUUSDT)
   try {
     const fapiRes = await fetch("https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=XAUUSDT", {
       cache: "no-store",
@@ -342,39 +350,7 @@ export async function fetch24hStats(): Promise<Ticker24h> {
     }
   } catch {}
 
-  // Tier 3: TradingView Official CFD Scanner (OANDA:XAUUSD & TVC:GOLD)
-  try {
-    const tvRes = await fetch("https://scanner.tradingview.com/cfd/scan", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        symbols: { tickers: ["OANDA:XAUUSD", "TVC:GOLD"] },
-        columns: ["bid", "ask", "close", "open", "high", "low", "volume"],
-      }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(3000),
-    });
-    if (tvRes.ok) {
-      const tvData = await tvRes.json();
-      const row = tvData?.data?.[0]?.d;
-      if (Array.isArray(row) && row.length >= 6) {
-        const open = parseFloat(row[3]);
-        const high = parseFloat(row[4]);
-        const low = parseFloat(row[5]);
-        const volume = parseFloat(row[6]) || 25000;
-        if (Number.isFinite(open) && open > 1000) {
-          return {
-            openPrice: open,
-            highPrice: high,
-            lowPrice: low,
-            volume,
-          };
-        }
-      }
-    }
-  } catch {}
-
-  // Tier 3: Bybit XAUUSDT Linear Ticker
+  // Tier 2: Bybit XAUUSDT Linear Ticker
   try {
     const res = await fetch(
       "https://api.bybit.com/v5/market/tickers?category=linear&symbol=XAUUSDT",
@@ -401,7 +377,7 @@ export async function fetch24hStats(): Promise<Ticker24h> {
     }
   } catch {}
 
-  // Tier 3: Binance Vision Mirror
+  // Tier 3: Binance Vision Mirror (Global Non-Geo-Blocked)
   try {
     const res = await fetch(
       "https://data-api.binance.vision/api/v3/ticker/24hr?symbol=PAXGUSDT",
@@ -421,11 +397,56 @@ export async function fetch24hStats(): Promise<Ticker24h> {
     }
   } catch {}
 
-  // Tier 4: Fallback stats
+  // Tier 4 (Browser Fallback Only): CDN-cached Internal Proxy API
+  if (isBrowser) {
+    try {
+      const res = await fetch("/api/market/ticker", {
+        signal: AbortSignal.timeout(3000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.stats24h) {
+          return data.stats24h;
+        }
+      }
+    } catch {}
+  }
+
+  // Tier 5: Fallback stats
   return {
     openPrice: 4085.0,
     highPrice: 4120.0,
     lowPrice: 4052.0,
     volume: 24500,
   };
+}
+
+/**
+ * Fetches 24-hour high, low, open, volume stats for Gold with 60s client deduplication.
+ */
+export async function fetch24hStats(): Promise<Ticker24h> {
+  const isBrowser = typeof window !== "undefined";
+  if (!isBrowser) {
+    return fetch24hStatsUncached(false);
+  }
+
+  if (browserStatsCache && browserStatsCache.expiresAt > Date.now()) {
+    return browserStatsCache.stats;
+  }
+
+  if (!browserStatsInFlight) {
+    browserStatsInFlight = fetch24hStatsUncached(true)
+      .then((stats) => {
+        browserStatsCache = {
+          stats,
+          expiresAt: Date.now() + BROWSER_CACHE_TTL_MS,
+        };
+        return stats;
+      })
+      .finally(() => {
+        browserStatsInFlight = null;
+      });
+  }
+
+  return browserStatsInFlight;
 }

@@ -10,8 +10,6 @@ import {
   ShieldCheck,
   CheckCircle2,
 } from "lucide-react";
-import { auth } from "@/auth";
-import { getUserSubscription } from "@/lib/subscription";
 import { PricingMatrix } from "@/components/pricing/PricingMatrix";
 import { HomeSpotWidget } from "@/components/market/HomeSpotWidget";
 import { ReviewsAndProfitWall } from "@/components/community/ReviewsAndProfitWall";
@@ -21,18 +19,13 @@ import { JsonLd } from "@/components/seo/JsonLd";
 import { SEO_GUIDES } from "@/lib/guides";
 import { COMPANY_INFO } from "@/lib/company";
 
+export const revalidate = 60;
+
 export const metadata: Metadata = buildPublicMetadata(PUBLIC_ROUTE_SEO.home);
 
 const homeSchema = buildHomePageSchema();
 
-export default async function HomePage() {
-  let session = null;
-  try {
-    session = await auth();
-  } catch {}
-
-  const subInfo = await getUserSubscription(session?.user?.id);
-  const isSubscribed = subInfo.isSubscribed;
+export default function HomePage() {
 
   return (
     <div className="flex-1 space-y-20 pb-16">
@@ -67,6 +60,7 @@ export default async function HomePage() {
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 pt-2 animate-fade-up">
             <Link
               href="/dashboard"
+              prefetch={false}
               className="btn-primary w-full sm:w-auto px-7 py-3.5 text-sm font-semibold shadow-gold"
               id="hero-launch-dashboard-btn"
             >
@@ -115,7 +109,7 @@ export default async function HomePage() {
           <span className="eyebrow">LIVE MARKET PREVIEW</span>
           <h2 className="text-2xl font-bold text-white">Real-Time XAU/USD Spot Price &amp; Buyer vs. Seller Volume Delta</h2>
         </div>
-        <HomeSpotWidget isPro={isSubscribed} />
+        <HomeSpotWidget />
       </section>
 
       {/* FEATURE SHOWCASE GRID */}
@@ -195,19 +189,11 @@ export default async function HomePage() {
           </p>
         </div>
 
-        <PricingMatrix
-          isSubscribed={isSubscribed}
-          isExpired={subInfo.isExpired}
-          activePlanId={subInfo.planId}
-          hasSectionHeading
-        />
+        <PricingMatrix hasSectionHeading />
       </section>
 
       {/* VERIFIED TRADER REVIEWS & COMMUNITY PROFIT WALL */}
-      <ReviewsAndProfitWall
-        userEmail={session?.user?.email}
-        isSubscribed={isSubscribed}
-      />
+      <ReviewsAndProfitWall />
 
       {/* XAU/USD ORDER FLOW & TRADING GUIDES (Contextual Internal Links) */}
       <section aria-labelledby="guides-section-heading" className="container-app space-y-8">
@@ -270,6 +256,7 @@ export default async function HomePage() {
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
             <Link
               href="/dashboard"
+              prefetch={false}
               className="btn-primary w-full sm:w-auto px-8 py-3.5 text-sm font-semibold shadow-gold"
             >
               <span>Explore Dashboard (Free)</span>
@@ -277,6 +264,7 @@ export default async function HomePage() {
             </Link>
             <Link
               href="/checkout?plan=monthly"
+              prefetch={false}
               className="btn-secondary w-full sm:w-auto px-6 py-3.5 text-sm font-semibold"
             >
               <span>Subscribe to Pro ($48/mo)</span>

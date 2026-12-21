@@ -16,6 +16,7 @@ import { createPortal } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, RotateCcw, X } from "lucide-react";
 import {
+  ONBOARDING_VERSION,
   decideAutoStart,
   parseSessionProgress,
   sessionProgressKey,
@@ -139,6 +140,19 @@ function OnboardingTourImpl({ userId, ready, blocked, isSubscribed, timeframe, o
     resumeRef.current = parseSessionProgress(readSession(progressKey), ONBOARDING_TOTAL_STEPS);
 
     if (!userId) {
+      setDecision({ autoStart: false, needsResync: false });
+      return;
+    }
+
+    // Short-circuit: if localStorage already holds a confirmed synced outcome for this version,
+    // skip calling GET /api/onboarding on every dashboard visit.
+    const cachedLocal = readLocalCache(userId);
+    if (
+      cachedLocal &&
+      cachedLocal.synced &&
+      cachedLocal.version >= ONBOARDING_VERSION &&
+      (cachedLocal.status === "COMPLETED" || cachedLocal.status === "DISMISSED")
+    ) {
       setDecision({ autoStart: false, needsResync: false });
       return;
     }

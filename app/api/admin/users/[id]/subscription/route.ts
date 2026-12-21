@@ -1,5 +1,4 @@
 import { NextRequest } from "next/server";
-import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/admin/auth";
 import { adminError, adminSuccess, parseJsonBody } from "@/lib/admin/http";
 import { manageUserSubscription } from "@/lib/admin/subscriptions-service";
@@ -26,12 +25,6 @@ export async function POST(
       id,
       input
     );
-
-    revalidatePath("/admin");
-    revalidatePath("/dashboard");
-    revalidatePath("/terminal");
-    revalidatePath("/account");
-    revalidatePath("/pricing");
 
     return adminSuccess(result, { headers: ctx.headers });
   } catch (error) {

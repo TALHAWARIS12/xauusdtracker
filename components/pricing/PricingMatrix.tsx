@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Check, Crown, Sparkles, ArrowRight, ShieldCheck, HelpCircle } from "lucide-react";
 import { PRICING_PLANS } from "@/lib/plan-config";
 import { PRICING_FAQS } from "@/lib/schema";
+import { useClientSubscription } from "@/hooks/useClientSubscription";
 
 interface PricingMatrixProps {
   isSubscribed?: boolean;
@@ -15,11 +16,15 @@ interface PricingMatrixProps {
 }
 
 export function PricingMatrix({
-  isSubscribed = false,
-  isExpired = false,
-  activePlanId = null,
+  isSubscribed: isSubscribedProp,
+  isExpired: isExpiredProp,
+  activePlanId: activePlanIdProp,
   hasSectionHeading = false,
 }: PricingMatrixProps) {
+  const clientSub = useClientSubscription();
+  const isSubscribed = isSubscribedProp ?? clientSub.isSubscribed;
+  const isExpired = isExpiredProp ?? clientSub.isExpired;
+  const activePlanId = activePlanIdProp ?? clientSub.planId;
   const [selectedPlanId, setSelectedPlanId] = useState<string>(activePlanId || "monthly");
 
   return (
@@ -123,6 +128,7 @@ export function PricingMatrix({
                   <div className="space-y-2">
                     <Link
                       href="/dashboard"
+                      prefetch={false}
                       className="btn-primary w-full py-2.5 text-xs font-semibold shadow-gold flex items-center justify-center gap-2"
                       id={`active-plan-${plan.id}-btn`}
                     >
@@ -137,6 +143,7 @@ export function PricingMatrix({
                   <div className="space-y-2">
                     <Link
                       href={`/checkout?plan=${plan.id}`}
+                      prefetch={false}
                       className="btn-secondary w-full py-2.5 text-xs font-semibold hover:border-gold-300 hover:text-gold-200 flex items-center justify-center gap-2"
                       id={`upgrade-plan-${plan.id}-btn`}
                     >
@@ -150,6 +157,7 @@ export function PricingMatrix({
                 ) : (
                   <Link
                     href={`/checkout?plan=${plan.id}${isExpired ? "&renew=1" : ""}`}
+                    prefetch={false}
                     className={`w-full py-2.5 text-xs font-semibold rounded-xl flex items-center justify-center gap-2 transition-all ${
                       isSelected || isPopular
                         ? "btn-primary shadow-gold"

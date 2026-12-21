@@ -1,19 +1,55 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { getUserSubscription } from "@/lib/subscription";
 import { prisma } from "@/lib/prisma";
 import { fetchHistoricalCandles } from "@/lib/market/historical";
 import { evaluateTradeSetup } from "@/lib/market/setup-engine";
+import { checkRateLimit, extractClientIp } from "@/lib/security/rate-limit";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+let cachedAnalysisEval: {
+  evaluation: ReturnType<typeof evaluateTradeSetup>;
+  expiresAt: number;
+} | null = null;
+
+export async function GET(req: NextRequest) {
   try {
+    if (req?.headers) {
+      const ip = extractClientIp(req.headers);
+      const rl = checkRateLimit(`api:terminal-analysis:${ip}`, {
+        limit: 12,
+        windowMs: 60_000,
+      });
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { error: "Rate limit exceeded. Please wait before retrying." },
+          {
+            status: 429,
+            headers: {
+              "Cache-Control": "no-store, max-age=0",
+              "Retry-After": String(rl.retryAfterSeconds),
+            },
+          }
+        );
+      }
+    }
+
     const session = await auth();
     const subInfo = await getUserSubscription(session?.user?.id);
     const isSubscribed = subInfo.isSubscribed;
-    const candles = await fetchHistoricalCandles();
-    const evaluation = evaluateTradeSetup(candles, "1M");
+
+    let evaluation: ReturnType<typeof evaluateTradeSetup>;
+    if (cachedAnalysisEval && cachedAnalysisEval.expiresAt > Date.now()) {
+      evaluation = cachedAnalysisEval.evaluation;
+    } else {
+      const candles = await fetchHistoricalCandles();
+      evaluation = evaluateTradeSetup(candles, "1M");
+      cachedAnalysisEval = {
+        evaluation,
+        expiresAt: Date.now() + 60_000,
+      };
+    }
 
     // Retrieve recent stored setups from database
     const recentSetups = await prisma.tradeSetup.findMany({
