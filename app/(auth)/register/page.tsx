@@ -2,13 +2,13 @@
 
 import { useActionState, useEffect, useState, Suspense } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Lock, Mail, CheckCircle2, AlertCircle, ArrowRight, Gift, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { registerUser, RegisterState } from "@/actions/auth-actions";
 import { BrandLogo } from "@/components/layout/BrandLogo";
-import { CopytradeButton } from "@/components/broker/CopytradeButton";
 
 function RegisterForm() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const refCode = searchParams.get("ref") ?? "";
 
@@ -26,6 +26,15 @@ function RegisterForm() {
     registerUser,
     null
   );
+
+  useEffect(() => {
+    if (state?.success) {
+      const timer = setTimeout(() => {
+        router.push("/login?enrolled=true");
+      }, 1500);
+      return () => clearTimeout(timer);
+    }
+  }, [state?.success, router]);
 
   return (
     <div className="w-full max-w-[420px] mx-auto">
@@ -61,41 +70,20 @@ function RegisterForm() {
 
         {/* Success Notification */}
         {state?.success ? (
-          <div className="space-y-4 my-1" id="register-success-panel">
-            <div className="p-4 bg-bull-500/10 border border-bull-500/30 rounded-xl text-xs text-bull-300 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-bull-400" />
-              <div>
-                <p className="font-semibold text-sm text-white">Account created successfully</p>
-                <p className="text-slate-300 mt-1 leading-relaxed">
-                  Your XAUUSD Tracker account is ready. Next, open your trading account with our official broker to copytrade with Tracker.
-                </p>
-              </div>
+          <div className="p-4 bg-bull-500/10 border border-bull-500/30 rounded-xl text-xs text-bull-300 flex items-start gap-3 my-2">
+            <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-bull-400" />
+            <div>
+              <p className="font-semibold text-sm text-white">Account created successfully</p>
+              <p className="text-slate-300 mt-1">
+                Redirecting to sign-in page...
+              </p>
+              <Link
+                href="/login?enrolled=true"
+                className="mt-3 inline-flex items-center gap-1 text-gold-400 hover:text-gold-300 font-semibold"
+              >
+                Sign in now ›
+              </Link>
             </div>
-
-            <div className="rounded-xl border border-yellow-400/35 bg-yellow-400/[0.08] p-4 space-y-3">
-              <div className="space-y-1">
-                <span className="inline-flex items-center rounded-full border border-yellow-400/40 bg-yellow-400/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-yellow-300">
-                  Official Partner Broker
-                </span>
-                <p className="text-xs text-slate-200 leading-relaxed">
-                  Open your account with our broker to copytrade directly with XAUUSD Tracker:
-                </p>
-              </div>
-              <CopytradeButton
-                id="register-success-copytrade-btn"
-                size="lg"
-                fullWidth
-              />
-            </div>
-
-            <Link
-              href="/login?enrolled=true"
-              className="btn-secondary w-full py-2.5 text-sm font-semibold"
-              id="register-continue-signin-btn"
-            >
-              <span>Continue to Sign In</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
           </div>
         ) : (
           <>
@@ -263,28 +251,6 @@ function RegisterForm() {
           </p>
         </div>
       </div>
-
-      {/* Partner Broker Copytrade Card (shown alongside registration form) */}
-      {!state?.success && (
-        <div
-          id="register-broker-callout"
-          className="mt-4 rounded-2xl border border-yellow-400/30 bg-yellow-400/[0.07] p-5 space-y-3"
-        >
-          <div className="space-y-1 text-center">
-            <span className="inline-flex items-center rounded-full border border-yellow-400/40 bg-yellow-400/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-yellow-300">
-              Official Partner Broker
-            </span>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Open your trading account with our broker to copytrade with Tracker.
-            </p>
-          </div>
-          <CopytradeButton
-            id="register-page-copytrade-btn"
-            size="md"
-            fullWidth
-          />
-        </div>
-      )}
 
       {/* Security badge */}
       <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-500">

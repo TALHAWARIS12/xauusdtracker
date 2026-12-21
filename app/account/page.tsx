@@ -16,7 +16,6 @@ import {
 import { getUserSubscription } from "@/lib/subscription";
 import { ChangePasswordForm } from "@/components/account/ChangePasswordForm";
 import { ReferralPanel } from "@/components/account/ReferralPanel";
-import { CopytradeBanner } from "@/components/broker/CopytradeButton";
 import { getReferralStats } from "@/actions/referral-actions";
 import { NOINDEX_ROBOTS } from "@/lib/seo";
 import type { Metadata } from "next";
@@ -138,13 +137,6 @@ export default async function AccountPage() {
           </Link>
         </div>
       )}
-
-      {/* Official Partner Broker Copytrade Banner */}
-      <CopytradeBanner
-        id="account-copytrade-banner"
-        buttonId="account-copytrade-btn"
-        compact
-      />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Credentials Profile */}

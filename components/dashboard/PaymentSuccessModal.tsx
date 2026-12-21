@@ -1,7 +1,6 @@
 "use client";
 
 import { CheckCircle2, Crown, Sparkles, ArrowRight } from "lucide-react";
-import { CopytradeButton } from "@/components/broker/CopytradeButton";
 
 interface PaymentSuccessModalProps {
   isOpen: boolean;
@@ -55,22 +54,15 @@ export function PaymentSuccessModal({ isOpen, onClose, planName = "Pro Membershi
           </div>
         </div>
 
-        <div className="space-y-2.5">
-          <CopytradeButton
-            id="payment-success-copytrade-btn"
-            size="lg"
-            fullWidth
-          />
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn-secondary w-full py-3 text-sm font-semibold cursor-pointer"
-            id="success-modal-continue-btn"
-          >
-            <span>Access Pro Dashboard</span>
-            <ArrowRight className="h-4 w-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="btn-primary w-full py-3 text-sm font-semibold shadow-gold cursor-pointer"
+          id="success-modal-continue-btn"
+        >
+          <span>Access Pro Dashboard</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
       </div>
     </div>
   );
