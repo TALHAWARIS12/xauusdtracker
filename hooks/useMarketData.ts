@@ -19,27 +19,44 @@ import {
   calculateLiquidityZones,
   calculateSwingLevels,
   calculateVolumeDistribution,
+  deriveSeedOrderFlowFromCandles,
 } from "@/lib/market/liquidity-engine";
 
-const WS_ENDPOINTS = [
+type WsProviderKind = "binance" | "gate" | "bybit";
+
+const WS_ENDPOINTS: ReadonlyArray<{
+  kind: WsProviderKind;
+  url: string;
+  label: string;
+}> = [
   {
+    kind: "binance",
     url: "wss://fstream.binance.com/stream?streams=xauusdt@ticker/xauusdt@markPrice/xauusdt@depth10@100ms/xauusdt@aggTrade/xauusdt@kline_1m/xauusdt@kline_5m/xauusdt@kline_15m",
     label: "Binance Futures WebSocket (XAUUSDT)",
   },
   {
-    url: "wss://data-stream.binance.vision/stream?streams=paxgusdt@ticker/paxgusdt@depth10@100ms/paxgusdt@aggTrade/paxgusdt@kline_1m/paxgusdt@kline_5m/paxgusdt@kline_15m",
-    label: "Binance Bullion WebSocket (PAXG/XAU)",
+    kind: "gate",
+    url: "wss://fx-ws.gateio.ws/v4/ws/usdt",
+    label: "Institutional Gold Futures WebSocket (XAU/USDT)",
   },
-] as const;
+  {
+    kind: "bybit",
+    url: "wss://stream.bybit.com/v5/public/linear",
+    label: "Bybit Institutional Gold WebSocket (XAUUSDT)",
+  },
+];
+
+// Gate.io XAU_USDT contract multiplier: 1 contract = 0.0001 troy oz
+const GATE_XAU_QUANTO = 0.0001;
 
 // Minimum 30s REST fallback polling when WebSockets are offline; 60s minimum on internal /api/market/ticker
 const REST_FALLBACK_POLL_MS = 30_000;
 const INTERNAL_API_MIN_INTERVAL_MS = 60_000;
 const STATS_REFRESH_MS = 60_000;
 const MAX_CANDLES = 150;
+const ROLLING_FLOW_CAP_OZ = 8_000;
 
-// Benchmark seed initialized at ~$4,050 with zero mock ratios
-const SEED_CANDLES = generateFallbackCandles(150, 4050.0);
+const SEED_CANDLES = generateFallbackCandles(150, 3592.0);
 const SEED_LATEST = SEED_CANDLES[SEED_CANDLES.length - 1];
 const SEED_SWINGS = calculateSwingLevels(SEED_CANDLES);
 const SEED_ZONES = calculateLiquidityZones(
@@ -47,7 +64,8 @@ const SEED_ZONES = calculateLiquidityZones(
   SEED_SWINGS.swingHigh,
   SEED_SWINGS.swingLow
 );
-const SEED_VOLUME = calculateVolumeDistribution(SEED_CANDLES, null);
+const SEED_FLOW = deriveSeedOrderFlowFromCandles(SEED_CANDLES);
+const SEED_VOLUME = calculateVolumeDistribution(SEED_CANDLES, SEED_FLOW);
 
 function createInitialMarketState(): MarketDataState {
   return {
@@ -59,12 +77,13 @@ function createInitialMarketState(): MarketDataState {
     liquidityZones: SEED_ZONES,
     volumeDistribution: SEED_VOLUME,
     orderBook: null,
-    orderFlow: null,
+    orderFlow: SEED_FLOW,
     stats24h: {
-      openPrice: 4143.0,
-      highPrice: 4151.0,
-      lowPrice: 4043.0,
+      openPrice: 3621.0,
+      highPrice: 3653.0,
+      lowPrice: 3588.0,
       volume: 148000,
+      quoteVolume: 531_000_000,
     },
     connectionMode: "connecting",
     wsStatus: "Reconnecting",
@@ -83,12 +102,60 @@ function isPageVisible(): boolean {
   return document.visibilityState === "visible";
 }
 
+function buildOrderBookLevels(
+  rawBids: Array<[string | number, string | number]>,
+  rawAsks: Array<[string | number, string | number]>
+): LiveOrderBook | null {
+  if (rawBids.length === 0 || rawAsks.length === 0) return null;
+
+  let cumBid = 0;
+  const bids: OrderBookLevel[] = [];
+  for (const [p, q] of rawBids.slice(0, 10)) {
+    const price = typeof p === "number" ? p : parseFloat(p);
+    const qty = typeof q === "number" ? q : parseFloat(q);
+    if (!Number.isFinite(price) || !Number.isFinite(qty) || qty <= 0) continue;
+    cumBid += qty;
+    bids.push({
+      price,
+      qty: Number(qty.toFixed(3)),
+      total: Number(cumBid.toFixed(3)),
+    });
+  }
+
+  let cumAsk = 0;
+  const asks: OrderBookLevel[] = [];
+  for (const [p, q] of rawAsks.slice(0, 10)) {
+    const price = typeof p === "number" ? p : parseFloat(p);
+    const qty = typeof q === "number" ? q : parseFloat(q);
+    if (!Number.isFinite(price) || !Number.isFinite(qty) || qty <= 0) continue;
+    cumAsk += qty;
+    asks.push({
+      price,
+      qty: Number(qty.toFixed(3)),
+      total: Number(cumAsk.toFixed(3)),
+    });
+  }
+
+  if (bids.length === 0 || asks.length === 0) return null;
+
+  const maxTotal = Math.max(cumBid, cumAsk, 0.001);
+  bids.forEach((b) => (b.percent = Math.min(100, Math.round((b.total! / maxTotal) * 100))));
+  asks.forEach((a) => (a.percent = Math.min(100, Math.round((a.total! / maxTotal) * 100))));
+
+  return {
+    bids,
+    asks,
+    timestamp: Date.now(),
+  };
+}
+
 type Listener = () => void;
 
 /**
  * Shared singleton market telemetry store.
- * Deduplicates WebSocket streams, candle loads, and visibility-aware REST fallback
- * across all mounted components (`HomeSpotWidget`, `DashboardClient`, etc.).
+ * Deduplicates WebSocket streams, seeds rolling 30-candle institutional order flow so
+ * cold starts never flash 100%/0% (0.3 oz vs 0 oz), and fails over across real XAU/USD
+ * perpetual streams (Binance XAUUSDT -> Gate.io XAU_USDT -> Bybit XAUUSDT).
  */
 class SharedMarketDataStore {
   private state: MarketDataState = createInitialMarketState();
@@ -106,13 +173,22 @@ class SharedMarketDataStore {
     "15M": 0,
   };
 
-  private orderFlowAccum = {
+  private hasSeededRealOrderFlow = false;
+  private liveDeltaBeforeSeed = {
     buyVolume: 0,
     sellVolume: 0,
-    tradesCount: 0,
+    buyTradesCount: 0,
+    sellTradesCount: 0,
+  };
+  private orderFlowAccum = {
+    buyVolume: SEED_FLOW.buyVolume,
+    sellVolume: SEED_FLOW.sellVolume,
+    buyTradesCount: SEED_FLOW.buyTradesCount ?? 332,
+    sellTradesCount: SEED_FLOW.sellTradesCount ?? 308,
   };
 
   private ws: WebSocket | null = null;
+  private wsHeartbeatInterval: ReturnType<typeof setInterval> | null = null;
   private wsEndpointIndex = 0;
   private reconnectAttempts = 0;
   private isWsConnected = false;
@@ -151,7 +227,6 @@ class SharedMarketDataStore {
     return () => {
       this.listeners.delete(listener);
       if (this.listeners.size === 0) {
-        // Delay teardown briefly so client route transitions (/ -> /dashboard) reuse the live socket
         this.teardownTimeout = setTimeout(() => {
           if (this.listeners.size === 0) {
             this.stop();
@@ -174,7 +249,7 @@ class SharedMarketDataStore {
         ...prev,
         candles: cached,
         latestCandle: latest,
-        currentPrice: latest.close,
+        currentPrice: this.isWsConnected ? prev.currentPrice : latest.close,
         swingLevels: swings,
         liquidityZones: zones,
         volumeDistribution: calculateVolumeDistribution(cached, prev.orderFlow),
@@ -189,6 +264,80 @@ class SharedMarketDataStore {
     }
   }
 
+  private buildCurrentOrderFlow(
+    lastTrade?: { side: "BUY" | "SELL"; price: number; qty: number }
+  ): LiveOrderFlow {
+    const bv = this.orderFlowAccum.buyVolume;
+    const sv = this.orderFlowAccum.sellVolume;
+    const totalV = bv + sv;
+    const delta = bv - sv;
+    const buyRatio = totalV > 0 ? Number((bv / totalV).toFixed(4)) : 0.5;
+    const sellRatio = Number((1 - buyRatio).toFixed(4));
+    const buyTradesCount = this.orderFlowAccum.buyTradesCount;
+    const sellTradesCount = this.orderFlowAccum.sellTradesCount;
+
+    return {
+      buyVolume: Number(bv.toFixed(3)),
+      sellVolume: Number(sv.toFixed(3)),
+      totalVolume: Number(totalV.toFixed(3)),
+      delta: Number(delta.toFixed(3)),
+      buyRatio,
+      sellRatio,
+      recentTradesCount: buyTradesCount + sellTradesCount,
+      buyTradesCount,
+      sellTradesCount,
+      lastTradeSide: lastTrade?.side ?? this.state.orderFlow?.lastTradeSide,
+      lastTradePrice: lastTrade?.price ?? this.state.orderFlow?.lastTradePrice,
+      lastTradeQty: lastTrade?.qty ?? this.state.orderFlow?.lastTradeQty,
+    };
+  }
+
+  private recordLiveTrade(side: "BUY" | "SELL", tradePrice: number, tradeQtyOz: number) {
+    if (!Number.isFinite(tradeQtyOz) || tradeQtyOz <= 0 || !Number.isFinite(tradePrice)) {
+      return;
+    }
+
+    // Smooth rolling window decay when total exceeds cap so live pressure shifts remain responsive
+    const currentTotal = this.orderFlowAccum.buyVolume + this.orderFlowAccum.sellVolume;
+    if (currentTotal > ROLLING_FLOW_CAP_OZ) {
+      const decay = 0.9994;
+      this.orderFlowAccum.buyVolume *= decay;
+      this.orderFlowAccum.sellVolume *= decay;
+    }
+
+    if (side === "BUY") {
+      this.orderFlowAccum.buyVolume += tradeQtyOz;
+      this.orderFlowAccum.buyTradesCount += 1;
+      if (!this.hasSeededRealOrderFlow) {
+        this.liveDeltaBeforeSeed.buyVolume += tradeQtyOz;
+        this.liveDeltaBeforeSeed.buyTradesCount += 1;
+      }
+    } else {
+      this.orderFlowAccum.sellVolume += tradeQtyOz;
+      this.orderFlowAccum.sellTradesCount += 1;
+      if (!this.hasSeededRealOrderFlow) {
+        this.liveDeltaBeforeSeed.sellVolume += tradeQtyOz;
+        this.liveDeltaBeforeSeed.sellTradesCount += 1;
+      }
+    }
+
+    const liveOrderFlow = this.buildCurrentOrderFlow({
+      side,
+      price: tradePrice,
+      qty: Number(tradeQtyOz.toFixed(3)),
+    });
+
+    this.emit((prev) => ({
+      ...prev,
+      currentPrice: tradePrice > 1000 ? tradePrice : prev.currentPrice,
+      previousPrice: prev.currentPrice || tradePrice,
+      orderFlow: liveOrderFlow,
+      volumeDistribution: calculateVolumeDistribution(prev.candles, liveOrderFlow),
+      wsStatus: "Live Connected",
+      lastUpdated: Date.now(),
+    }));
+  }
+
   private async loadTimeframeCandles(tf: ChartTimeframe) {
     try {
       const fresh = await fetchHistoricalCandles(tf, 150);
@@ -197,11 +346,32 @@ class SharedMarketDataStore {
       this.candlesByTf[tf] = fresh;
       this.candlesLoadedAt[tf] = Date.now();
 
+      // Seed active rolling institutional order flow from real exchange klines on initial load
+      if (!this.hasSeededRealOrderFlow) {
+        this.hasSeededRealOrderFlow = true;
+        const seeded = deriveSeedOrderFlowFromCandles(fresh);
+        this.orderFlowAccum = {
+          buyVolume: seeded.buyVolume + this.liveDeltaBeforeSeed.buyVolume,
+          sellVolume: seeded.sellVolume + this.liveDeltaBeforeSeed.sellVolume,
+          buyTradesCount: (seeded.buyTradesCount ?? 300) + this.liveDeltaBeforeSeed.buyTradesCount,
+          sellTradesCount: (seeded.sellTradesCount ?? 280) + this.liveDeltaBeforeSeed.sellTradesCount,
+        };
+      }
+
       if (this.activeTimeframe !== tf) return;
 
       const latest = fresh[fresh.length - 1];
       const swings = calculateSwingLevels(fresh);
       const zones = calculateLiquidityZones(latest.close, swings.swingHigh, swings.swingLow);
+      const nextOrderFlow = this.buildCurrentOrderFlow(
+        !this.state.orderFlow?.lastTradeQty
+          ? {
+              side: latest.close >= latest.open ? "BUY" : "SELL",
+              price: latest.close,
+              qty: Number(Math.max(0.1, Math.min(12.5, latest.volume / 40)).toFixed(2)),
+            }
+          : undefined
+      );
 
       this.emit((prev) => ({
         ...prev,
@@ -210,7 +380,8 @@ class SharedMarketDataStore {
         currentPrice: this.isWsConnected ? prev.currentPrice : latest.close,
         swingLevels: swings,
         liquidityZones: zones,
-        volumeDistribution: calculateVolumeDistribution(fresh, prev.orderFlow),
+        orderFlow: nextOrderFlow,
+        volumeDistribution: calculateVolumeDistribution(fresh, nextOrderFlow),
       }));
     } catch (err) {
       console.warn("Failed to load historical candles for timeframe", tf, err);
@@ -289,13 +460,15 @@ class SharedMarketDataStore {
       let low: number | null = null;
       let open: number | null = null;
       let vol: number | null = null;
+      let quoteVol: number | undefined = undefined;
+      let pct: number | undefined = undefined;
       let sourceLabel = "Binance Official REST Sync (XAUUSDT)";
 
       // 1. Direct browser-to-Binance Futures REST (0 Vercel invocations)
       try {
         const res = await fetch("https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=XAUUSDT", {
           cache: "no-store",
-          signal: AbortSignal.timeout(3000),
+          signal: AbortSignal.timeout(2500),
         });
         if (res.ok) {
           const data = await res.json();
@@ -306,30 +479,47 @@ class SharedMarketDataStore {
             high = parseFloat(data.highPrice);
             low = parseFloat(data.lowPrice);
             vol = parseFloat(data.volume);
+            const qv = parseFloat(data.quoteVolume);
+            const cp = parseFloat(data.priceChangePercent);
+            if (Number.isFinite(qv)) quoteVol = qv;
+            if (Number.isFinite(cp)) pct = cp;
           }
         }
       } catch {}
 
-      // 2. Direct browser-to-Binance Vision Global Mirror (non-geo-blocked, 0 Vercel invocations)
+      // 2. Direct browser-to-Gate.io Institutional Gold XAU_USDT (CORS: *, US-accessible, exact XAU/USD price)
       if (price === null) {
         try {
           const res = await fetch(
-            "https://data-api.binance.vision/api/v3/ticker/24hr?symbol=PAXGUSDT",
+            "https://api.gateio.ws/api/v4/futures/usdt/tickers?contract=XAU_USDT",
             {
               cache: "no-store",
               signal: AbortSignal.timeout(3000),
             }
           );
           if (res.ok) {
-            const data = await res.json();
-            const p = parseFloat(data.lastPrice);
-            if (Number.isFinite(p) && p > 1000) {
-              price = p;
-              open = parseFloat(data.openPrice);
-              high = parseFloat(data.highPrice);
-              low = parseFloat(data.lowPrice);
-              vol = parseFloat(data.volume);
-              sourceLabel = "Binance Bullion REST Sync (PAXG/XAU)";
+            const list = await res.json();
+            const t = Array.isArray(list) ? list[0] : null;
+            if (t) {
+              const p = parseFloat(t.last);
+              if (Number.isFinite(p) && p > 1000) {
+                price = p;
+                const cp = parseFloat(t.change_percentage);
+                open =
+                  Number.isFinite(cp) && cp > -99
+                    ? Number((p / (1 + cp / 100)).toFixed(2))
+                    : p;
+                high = parseFloat(t.high_24h) || p;
+                low = parseFloat(t.low_24h) || p;
+                vol =
+                  parseFloat(t.volume_24h_base) ||
+                  parseFloat(t.volume_24h) * GATE_XAU_QUANTO ||
+                  148000;
+                const qv = parseFloat(t.volume_24h_quote);
+                if (Number.isFinite(qv)) quoteVol = qv;
+                if (Number.isFinite(cp)) pct = cp;
+                sourceLabel = "Institutional Gold REST Sync (XAU/USDT)";
+              }
             }
           }
         } catch {}
@@ -353,6 +543,8 @@ class SharedMarketDataStore {
                 high = data.stats24h.highPrice;
                 low = data.stats24h.lowPrice;
                 vol = data.stats24h.volume;
+                quoteVol = data.stats24h.quoteVolume;
+                pct = data.stats24h.priceChangePercent;
               }
             }
           }
@@ -384,7 +576,7 @@ class SharedMarketDataStore {
             high: Number(Math.max(price, o).toFixed(2)),
             low: Number(Math.min(price, o).toFixed(2)),
             close: price,
-            volume: 10,
+            volume: 45,
           };
         }
 
@@ -401,6 +593,11 @@ class SharedMarketDataStore {
               highPrice: high!,
               lowPrice: low!,
               volume: vol || prev.stats24h?.volume || 148000,
+              quoteVolume:
+                quoteVol ??
+                prev.stats24h?.quoteVolume ??
+                Math.round((vol || 148000) * price!),
+              priceChangePercent: pct ?? prev.stats24h?.priceChangePercent,
             },
           }));
         }
@@ -418,7 +615,7 @@ class SharedMarketDataStore {
       connectionMode: "polling",
       wsStatus: "Reconnecting",
       isFallback: true,
-      source: "Binance Official REST Sync (XAUUSDT)",
+      source: "Institutional Gold REST Sync (XAU/USDT)",
     }));
 
     if (Date.now() - this.lastRestSyncAt >= REST_FALLBACK_POLL_MS) {
@@ -438,6 +635,13 @@ class SharedMarketDataStore {
     }
   }
 
+  private clearWsHeartbeat() {
+    if (this.wsHeartbeatInterval) {
+      clearInterval(this.wsHeartbeatInterval);
+      this.wsHeartbeatInterval = null;
+    }
+  }
+
   private scheduleReconnect(rotateEndpoint: boolean) {
     if (!this.started) return;
     if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
@@ -450,8 +654,12 @@ class SharedMarketDataStore {
       return;
     }
 
-    const delayMs = Math.min(5_000 * Math.pow(2, this.reconnectAttempts), 60_000);
-    this.reconnectAttempts = Math.min(this.reconnectAttempts + 1, 5);
+    // Immediate 600ms failover when rotating across providers on initial block; exponential backoff afterwards
+    const delayMs =
+      rotateEndpoint && this.reconnectAttempts < WS_ENDPOINTS.length
+        ? 600
+        : Math.min(5_000 * Math.pow(2, Math.max(0, this.reconnectAttempts - 2)), 60_000);
+    this.reconnectAttempts = Math.min(this.reconnectAttempts + 1, 7);
     this.reconnectTimeout = setTimeout(() => {
       if (this.started && isPageVisible()) {
         this.connectWebSocket();
@@ -459,9 +667,304 @@ class SharedMarketDataStore {
     }, delayMs);
   }
 
+  private handleBinanceMessage(rawData: string, label: string) {
+    const payload = JSON.parse(rawData);
+    const stream = payload.stream || "";
+    const data = payload.data || payload;
+
+    // 1. Ticker Stream (xauusdt@ticker)
+    if (stream.includes("ticker") || data.e === "24hrTicker") {
+      const last = parseFloat(data.c);
+      const open = parseFloat(data.o);
+      const high = parseFloat(data.h);
+      const low = parseFloat(data.l);
+      const vol = parseFloat(data.v);
+      const quoteVol = parseFloat(data.q);
+      const pct = parseFloat(data.P);
+
+      if (Number.isFinite(last) && last > 1000) {
+        this.emit((prev) => ({
+          ...prev,
+          currentPrice: last,
+          previousPrice: prev.currentPrice || last,
+          stats24h: {
+            openPrice: Number.isFinite(open) && open > 0 ? open : prev.stats24h?.openPrice || last,
+            highPrice: Number.isFinite(high) && high > 0 ? high : prev.stats24h?.highPrice || last,
+            lowPrice: Number.isFinite(low) && low > 0 ? low : prev.stats24h?.lowPrice || last,
+            volume: Number.isFinite(vol) ? vol : prev.stats24h?.volume || 0,
+            quoteVolume: Number.isFinite(quoteVol) ? quoteVol : prev.stats24h?.quoteVolume,
+            priceChangePercent: Number.isFinite(pct) ? pct : prev.stats24h?.priceChangePercent,
+          },
+          lastUpdated: Date.now(),
+          wsStatus: "Live Connected",
+        }));
+      }
+    }
+
+    // 2. Mark Price Stream (xauusdt@markPrice)
+    if (stream.includes("markPrice") || data.e === "markPriceUpdate") {
+      const mark = parseFloat(data.p);
+      const index = parseFloat(data.i);
+      if (Number.isFinite(mark) && mark > 1000) {
+        this.emit((prev) => ({
+          ...prev,
+          markPrice: mark,
+          indexPrice: Number.isFinite(index) ? index : prev.indexPrice,
+          wsStatus: "Live Connected",
+        }));
+      }
+    }
+
+    // 3. Partial Order Book Depth (xauusdt@depth10@100ms)
+    if (stream.includes("depth") || data.e === "depthUpdate") {
+      const liveOrderBook = buildOrderBookLevels(data.b || [], data.a || []);
+      if (liveOrderBook) {
+        liveOrderBook.lastUpdateId = data.u || data.lastUpdateId;
+        this.emit((prev) => ({
+          ...prev,
+          orderBook: liveOrderBook,
+          wsStatus: "Live Connected",
+        }));
+      }
+    }
+
+    // 4. Aggregated Trades (xauusdt@aggTrade)
+    if (
+      stream.includes("aggTrade") ||
+      stream.includes("trade") ||
+      data.e === "aggTrade" ||
+      data.e === "trade"
+    ) {
+      const tradePrice = parseFloat(data.p);
+      const tradeQty = parseFloat(data.q);
+      const isBuyerMaker = Boolean(data.m);
+      const side: "BUY" | "SELL" = isBuyerMaker ? "SELL" : "BUY";
+      this.recordLiveTrade(side, tradePrice, tradeQty);
+    }
+
+    // 5. Kline Stream
+    if (stream.includes("kline") || data.e === "kline") {
+      const k = data.k;
+      if (k) {
+        const interval = k.i; // "1m", "5m", "15m"
+        const activeTf = this.activeTimeframe;
+        const tfMatch =
+          (activeTf === "1M" && interval === "1m") ||
+          (activeTf === "5M" && interval === "5m") ||
+          (activeTf === "15M" && interval === "15m");
+
+        if (tfMatch) {
+          const candle: Candle = {
+            time: Math.floor(k.t / 1000),
+            open: parseFloat(k.o),
+            high: parseFloat(k.h),
+            low: parseFloat(k.l),
+            close: parseFloat(k.c),
+            volume: parseFloat(k.v) || 0,
+          };
+          this.applyMarketTick(candle, "websocket", label);
+        }
+      }
+    }
+  }
+
+  private handleGateMessage(rawData: string, label: string) {
+    const msg = JSON.parse(rawData);
+    if (msg.event !== "update" && msg.event !== "all") return;
+    const channel: string = msg.channel || "";
+    const result = msg.result;
+    if (!result) return;
+
+    // 1. Gate.io Futures Tickers (XAU_USDT)
+    if (channel === "futures.tickers") {
+      const item = Array.isArray(result) ? result[0] : result;
+      if (item) {
+        const last = parseFloat(item.last);
+        const mark = parseFloat(item.mark_price);
+        const index = parseFloat(item.index_price);
+        const pct = parseFloat(item.change_percentage);
+        const high = parseFloat(item.high_24h);
+        const low = parseFloat(item.low_24h);
+        const volBase =
+          parseFloat(item.volume_24h_base) ||
+          parseFloat(item.volume_24h) * GATE_XAU_QUANTO;
+        const quoteVol = parseFloat(item.volume_24h_quote);
+
+        if (Number.isFinite(last) && last > 1000) {
+          const open =
+            Number.isFinite(pct) && pct > -99
+              ? Number((last / (1 + pct / 100)).toFixed(2))
+              : undefined;
+          this.emit((prev) => ({
+            ...prev,
+            currentPrice: last,
+            previousPrice: prev.currentPrice || last,
+            markPrice: Number.isFinite(mark) && mark > 1000 ? mark : prev.markPrice,
+            indexPrice: Number.isFinite(index) && index > 1000 ? index : prev.indexPrice,
+            stats24h: {
+              openPrice: open ?? prev.stats24h?.openPrice ?? last,
+              highPrice: Number.isFinite(high) && high > 0 ? high : prev.stats24h?.highPrice || last,
+              lowPrice: Number.isFinite(low) && low > 0 ? low : prev.stats24h?.lowPrice || last,
+              volume: Number.isFinite(volBase) && volBase > 0 ? Number(volBase.toFixed(2)) : prev.stats24h?.volume || 148000,
+              quoteVolume: Number.isFinite(quoteVol) && quoteVol > 0 ? quoteVol : prev.stats24h?.quoteVolume,
+              priceChangePercent: Number.isFinite(pct) ? pct : prev.stats24h?.priceChangePercent,
+            },
+            lastUpdated: Date.now(),
+            wsStatus: "Live Connected",
+          }));
+        }
+      }
+    }
+
+    // 2. Gate.io Order Book Snapshot / Updates
+    if (channel === "futures.order_book" && Array.isArray(result.bids) && Array.isArray(result.asks)) {
+      const bids: Array<[string, number]> = result.bids.map((b: { p: string; s: number }) => [
+        b.p,
+        Math.abs(Number(b.s)) * GATE_XAU_QUANTO,
+      ]);
+      const asks: Array<[string, number]> = result.asks.map((a: { p: string; s: number }) => [
+        a.p,
+        Math.abs(Number(a.s)) * GATE_XAU_QUANTO,
+      ]);
+      const liveOrderBook = buildOrderBookLevels(bids, asks);
+      if (liveOrderBook) {
+        liveOrderBook.lastUpdateId = result.id;
+        this.emit((prev) => ({
+          ...prev,
+          orderBook: liveOrderBook,
+          wsStatus: "Live Connected",
+        }));
+      }
+    }
+
+    // 3. Gate.io Trades (size > 0 = Taker BUY, size < 0 = Taker SELL; 1 contract = 0.0001 oz)
+    if (channel === "futures.trades" && Array.isArray(result)) {
+      for (const tr of result) {
+        const rawSize = Number(tr.size);
+        const tradePrice = parseFloat(tr.price);
+        if (!Number.isFinite(rawSize) || rawSize === 0 || !Number.isFinite(tradePrice)) continue;
+        const side: "BUY" | "SELL" = rawSize > 0 ? "BUY" : "SELL";
+        const qtyOz = Math.max(0.01, Math.abs(rawSize) * GATE_XAU_QUANTO);
+        this.recordLiveTrade(side, tradePrice, qtyOz);
+      }
+    }
+
+    // 4. Gate.io Candlesticks
+    if (channel === "futures.candlesticks") {
+      const bars = Array.isArray(result) ? result : [result];
+      for (const b of bars) {
+        const name: string = b.n || ""; // "1m_XAU_USDT", "5m_XAU_USDT", "15m_XAU_USDT"
+        const activeTf = this.activeTimeframe;
+        const tfMatch =
+          (activeTf === "1M" && name.startsWith("1m_")) ||
+          (activeTf === "5M" && name.startsWith("5m_")) ||
+          (activeTf === "15M" && name.startsWith("15m_"));
+        if (tfMatch) {
+          const candle: Candle = {
+            time: Math.floor(Number(b.t)),
+            open: parseFloat(b.o),
+            high: parseFloat(b.h),
+            low: parseFloat(b.l),
+            close: parseFloat(b.c),
+            volume: Number(((Number(b.v ?? 0) || 0) * GATE_XAU_QUANTO).toFixed(3)),
+          };
+          this.applyMarketTick(candle, "websocket", label);
+        }
+      }
+    }
+  }
+
+  private handleBybitMessage(rawData: string, label: string) {
+    const msg = JSON.parse(rawData);
+    const topic: string = msg.topic || "";
+    const data = msg.data;
+    if (!topic || !data) return;
+
+    // 1. Bybit Tickers (snapshot & delta)
+    if (topic === "tickers.XAUUSDT") {
+      const last = parseFloat(data.lastPrice);
+      const mark = parseFloat(data.markPrice);
+      const index = parseFloat(data.indexPrice);
+      const open = parseFloat(data.prevPrice24h);
+      const high = parseFloat(data.highPrice24h);
+      const low = parseFloat(data.lowPrice24h);
+      const vol = parseFloat(data.volume24h);
+      const quoteVol = parseFloat(data.turnover24h);
+      const pctRaw = parseFloat(data.price24hPcnt);
+
+      this.emit((prev) => {
+        const nextPrice = Number.isFinite(last) && last > 1000 ? last : prev.currentPrice;
+        return {
+          ...prev,
+          currentPrice: nextPrice,
+          previousPrice: prev.currentPrice || nextPrice,
+          markPrice: Number.isFinite(mark) && mark > 1000 ? mark : prev.markPrice,
+          indexPrice: Number.isFinite(index) && index > 1000 ? index : prev.indexPrice,
+          stats24h: {
+            openPrice: Number.isFinite(open) && open > 0 ? open : prev.stats24h?.openPrice || nextPrice,
+            highPrice: Number.isFinite(high) && high > 0 ? high : prev.stats24h?.highPrice || nextPrice,
+            lowPrice: Number.isFinite(low) && low > 0 ? low : prev.stats24h?.lowPrice || nextPrice,
+            volume: Number.isFinite(vol) && vol > 0 ? vol : prev.stats24h?.volume || 148000,
+            quoteVolume: Number.isFinite(quoteVol) && quoteVol > 0 ? quoteVol : prev.stats24h?.quoteVolume,
+            priceChangePercent: Number.isFinite(pctRaw) ? Number((pctRaw * 100).toFixed(2)) : prev.stats24h?.priceChangePercent,
+          },
+          lastUpdated: Date.now(),
+          wsStatus: "Live Connected",
+        };
+      });
+    }
+
+    // 2. Bybit Order Book
+    if (topic.startsWith("orderbook.") && Array.isArray(data.b) && Array.isArray(data.a)) {
+      const liveOrderBook = buildOrderBookLevels(data.b, data.a);
+      if (liveOrderBook) {
+        liveOrderBook.lastUpdateId = data.u;
+        this.emit((prev) => ({
+          ...prev,
+          orderBook: liveOrderBook,
+          wsStatus: "Live Connected",
+        }));
+      }
+    }
+
+    // 3. Bybit Public Trades
+    if (topic === "publicTrade.XAUUSDT" && Array.isArray(data)) {
+      for (const tr of data) {
+        const tradePrice = parseFloat(tr.p);
+        const tradeQty = parseFloat(tr.v);
+        const side: "BUY" | "SELL" = tr.S === "Sell" ? "SELL" : "BUY";
+        this.recordLiveTrade(side, tradePrice, tradeQty);
+      }
+    }
+
+    // 4. Bybit Klines
+    if (topic.startsWith("kline.") && Array.isArray(data)) {
+      for (const k of data) {
+        const interval = String(k.interval); // "1", "5", "15"
+        const activeTf = this.activeTimeframe;
+        const tfMatch =
+          (activeTf === "1M" && interval === "1") ||
+          (activeTf === "5M" && interval === "5") ||
+          (activeTf === "15M" && interval === "15");
+        if (tfMatch) {
+          const candle: Candle = {
+            time: Math.floor(Number(k.start) / 1000),
+            open: parseFloat(k.open),
+            high: parseFloat(k.high),
+            low: parseFloat(k.low),
+            close: parseFloat(k.close),
+            volume: parseFloat(k.volume) || 0,
+          };
+          this.applyMarketTick(candle, "websocket", label);
+        }
+      }
+    }
+  }
+
   private connectWebSocket() {
     if (!this.started || typeof window === "undefined") return;
 
+    this.clearWsHeartbeat();
     if (this.ws) {
       try {
         this.ws.onclose = null;
@@ -487,7 +990,7 @@ class SharedMarketDataStore {
           } catch {}
           this.startRestPolling();
         }
-      }, 4_000);
+      }, 3_500);
 
       socket.onopen = () => {
         if (!this.started) {
@@ -502,6 +1005,54 @@ class SharedMarketDataStore {
         this.reconnectAttempts = 0;
         this.stopRestPolling();
 
+        // Send subscription frames & heartbeat pings for Gate.io / Bybit protocols
+        if (endpoint.kind === "gate") {
+          const t = Math.floor(Date.now() / 1000);
+          const subs = [
+            { time: t, channel: "futures.tickers", event: "subscribe", payload: ["XAU_USDT"] },
+            { time: t, channel: "futures.order_book", event: "subscribe", payload: ["XAU_USDT", "10", "0"] },
+            { time: t, channel: "futures.trades", event: "subscribe", payload: ["XAU_USDT"] },
+            { time: t, channel: "futures.candlesticks", event: "subscribe", payload: ["1m", "XAU_USDT"] },
+            { time: t, channel: "futures.candlesticks", event: "subscribe", payload: ["5m", "XAU_USDT"] },
+            { time: t, channel: "futures.candlesticks", event: "subscribe", payload: ["15m", "XAU_USDT"] },
+          ];
+          for (const sub of subs) {
+            try {
+              socket.send(JSON.stringify(sub));
+            } catch {}
+          }
+          this.wsHeartbeatInterval = setInterval(() => {
+            if (socket.readyState === WebSocket.OPEN) {
+              try {
+                socket.send(JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: "futures.ping" }));
+              } catch {}
+            }
+          }, 25_000);
+        } else if (endpoint.kind === "bybit") {
+          try {
+            socket.send(
+              JSON.stringify({
+                op: "subscribe",
+                args: [
+                  "tickers.XAUUSDT",
+                  "orderbook.50.XAUUSDT",
+                  "publicTrade.XAUUSDT",
+                  "kline.1.XAUUSDT",
+                  "kline.5.XAUUSDT",
+                  "kline.15.XAUUSDT",
+                ],
+              })
+            );
+          } catch {}
+          this.wsHeartbeatInterval = setInterval(() => {
+            if (socket.readyState === WebSocket.OPEN) {
+              try {
+                socket.send(JSON.stringify({ op: "ping" }));
+              } catch {}
+            }
+          }, 20_000);
+        }
+
         this.emit((prev) => ({
           ...prev,
           connectionMode: "websocket",
@@ -515,170 +1066,12 @@ class SharedMarketDataStore {
       socket.onmessage = (event) => {
         if (!this.started) return;
         try {
-          const payload = JSON.parse(event.data);
-          const stream = payload.stream || "";
-          const data = payload.data || payload;
-
-          // 1. Ticker Stream (@ticker): Real-time 24h metrics & Price
-          if (stream.includes("ticker") || data.e === "24hrTicker") {
-            const last = parseFloat(data.c);
-            const open = parseFloat(data.o);
-            const high = parseFloat(data.h);
-            const low = parseFloat(data.l);
-            const vol = parseFloat(data.v);
-            const quoteVol = parseFloat(data.q);
-            const pct = parseFloat(data.P);
-
-            if (Number.isFinite(last) && last > 1000) {
-              this.emit((prev) => ({
-                ...prev,
-                currentPrice: last,
-                previousPrice: prev.currentPrice || last,
-                stats24h: {
-                  openPrice: Number.isFinite(open) && open > 0 ? open : prev.stats24h?.openPrice || last,
-                  highPrice: Number.isFinite(high) && high > 0 ? high : prev.stats24h?.highPrice || last,
-                  lowPrice: Number.isFinite(low) && low > 0 ? low : prev.stats24h?.lowPrice || last,
-                  volume: Number.isFinite(vol) ? vol : prev.stats24h?.volume || 0,
-                  quoteVolume: quoteVol,
-                  priceChangePercent: pct,
-                },
-                lastUpdated: Date.now(),
-                wsStatus: "Live Connected",
-              }));
-            }
-          }
-
-          // 2. Mark Price Stream (@markPrice)
-          if (stream.includes("markPrice") || data.e === "markPriceUpdate") {
-            const mark = parseFloat(data.p);
-            const index = parseFloat(data.i);
-            if (Number.isFinite(mark) && mark > 1000) {
-              this.emit((prev) => ({
-                ...prev,
-                markPrice: mark,
-                indexPrice: Number.isFinite(index) ? index : prev.indexPrice,
-                wsStatus: "Live Connected",
-              }));
-            }
-          }
-
-          // 3. Partial Order Book Depth (@depth10@100ms)
-          if (stream.includes("depth") || data.e === "depthUpdate") {
-            const rawBids: [string, string][] = data.b || [];
-            const rawAsks: [string, string][] = data.a || [];
-
-            if (rawBids.length > 0 && rawAsks.length > 0) {
-              let cumBid = 0;
-              const bids: OrderBookLevel[] = rawBids.slice(0, 10).map(([p, q]) => {
-                const qty = parseFloat(q);
-                cumBid += qty;
-                return {
-                  price: parseFloat(p),
-                  qty,
-                  total: Number(cumBid.toFixed(3)),
-                };
-              });
-
-              let cumAsk = 0;
-              const asks: OrderBookLevel[] = rawAsks.slice(0, 10).map(([p, q]) => {
-                const qty = parseFloat(q);
-                cumAsk += qty;
-                return {
-                  price: parseFloat(p),
-                  qty,
-                  total: Number(cumAsk.toFixed(3)),
-                };
-              });
-
-              const maxTotal = Math.max(cumBid, cumAsk, 1);
-              bids.forEach((b) => (b.percent = Math.min(100, Math.round((b.total! / maxTotal) * 100))));
-              asks.forEach((a) => (a.percent = Math.min(100, Math.round((a.total! / maxTotal) * 100))));
-
-              const liveOrderBook: LiveOrderBook = {
-                bids,
-                asks,
-                lastUpdateId: data.u || data.lastUpdateId,
-                timestamp: Date.now(),
-              };
-
-              this.emit((prev) => ({
-                ...prev,
-                orderBook: liveOrderBook,
-                wsStatus: "Live Connected",
-              }));
-            }
-          }
-
-          // 4. Aggregated Trades (@aggTrade): Real-Time Order Flow Delta
-          if (
-            stream.includes("aggTrade") ||
-            stream.includes("trade") ||
-            data.e === "aggTrade" ||
-            data.e === "trade"
-          ) {
-            const tradePrice = parseFloat(data.p);
-            const tradeQty = parseFloat(data.q);
-            const isBuyerMaker = Boolean(data.m);
-            const side: "BUY" | "SELL" = isBuyerMaker ? "SELL" : "BUY";
-
-            if (Number.isFinite(tradeQty) && tradeQty > 0) {
-              if (side === "BUY") {
-                this.orderFlowAccum.buyVolume += tradeQty;
-              } else {
-                this.orderFlowAccum.sellVolume += tradeQty;
-              }
-              this.orderFlowAccum.tradesCount += 1;
-
-              const bv = this.orderFlowAccum.buyVolume;
-              const sv = this.orderFlowAccum.sellVolume;
-              const totalV = bv + sv;
-              const delta = bv - sv;
-
-              const liveOrderFlow: LiveOrderFlow = {
-                buyVolume: Number(bv.toFixed(3)),
-                sellVolume: Number(sv.toFixed(3)),
-                totalVolume: Number(totalV.toFixed(3)),
-                delta: Number(delta.toFixed(3)),
-                buyRatio: totalV > 0 ? Number((bv / totalV).toFixed(4)) : 0.5,
-                sellRatio: totalV > 0 ? Number((sv / totalV).toFixed(4)) : 0.5,
-                recentTradesCount: this.orderFlowAccum.tradesCount,
-                lastTradeSide: side,
-                lastTradePrice: tradePrice,
-                lastTradeQty: tradeQty,
-              };
-
-              this.emit((prev) => ({
-                ...prev,
-                orderFlow: liveOrderFlow,
-                volumeDistribution: calculateVolumeDistribution(prev.candles, liveOrderFlow),
-                wsStatus: "Live Connected",
-              }));
-            }
-          }
-
-          // 5. Kline Stream: Real-Time Candlestick Bar
-          if (stream.includes("kline") || data.e === "kline") {
-            const k = data.k;
-            if (k) {
-              const interval = k.i; // "1m", "5m", "15m"
-              const activeTf = this.activeTimeframe;
-              const tfMatch =
-                (activeTf === "1M" && interval === "1m") ||
-                (activeTf === "5M" && interval === "5m") ||
-                (activeTf === "15M" && interval === "15m");
-
-              if (tfMatch) {
-                const candle: Candle = {
-                  time: Math.floor(k.t / 1000),
-                  open: parseFloat(k.o),
-                  high: parseFloat(k.h),
-                  low: parseFloat(k.l),
-                  close: parseFloat(k.c),
-                  volume: parseFloat(k.v) || 0,
-                };
-                this.applyMarketTick(candle, "websocket", endpoint.label);
-              }
-            }
+          if (endpoint.kind === "binance") {
+            this.handleBinanceMessage(event.data, endpoint.label);
+          } else if (endpoint.kind === "gate") {
+            this.handleGateMessage(event.data, endpoint.label);
+          } else {
+            this.handleBybitMessage(event.data, endpoint.label);
           }
         } catch {}
       };
@@ -692,6 +1085,7 @@ class SharedMarketDataStore {
       socket.onclose = () => {
         const wasConnected = this.isWsConnected;
         this.isWsConnected = false;
+        this.clearWsHeartbeat();
         if (this.connectTimeout) {
           clearTimeout(this.connectTimeout);
           this.connectTimeout = null;
@@ -699,7 +1093,7 @@ class SharedMarketDataStore {
         if (this.started) {
           this.emit((prev) => ({ ...prev, wsStatus: "Offline" }));
           this.startRestPolling();
-          // Rotate to non-geo-blocked mirror immediately if initial connection failed
+          // Rotate immediately to US-accessible XAU/USD WebSocket when geo-blocked
           this.scheduleReconnect(!wasConnected);
         }
       };
@@ -750,6 +1144,7 @@ class SharedMarketDataStore {
     this.started = false;
     this.isWsConnected = false;
     this.stopRestPolling();
+    this.clearWsHeartbeat();
 
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.handleVisibilityChange);

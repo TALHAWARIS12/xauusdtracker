@@ -1,20 +1,5 @@
 import type { NextAuthConfig } from "next-auth";
 
-// If NEXTAUTH_URL or AUTH_URL points to xauusdtracker.com before DNS is routed,
-// prevent NextAuth from overriding request origins and redirecting users to a dead host.
-if (
-  process.env.NEXTAUTH_URL?.includes("xauusdtracker.com") ||
-  process.env.AUTH_URL?.includes("xauusdtracker.com")
-) {
-  if (process.env.VERCEL_URL) {
-    process.env.NEXTAUTH_URL = `https://${process.env.VERCEL_URL}`;
-    process.env.AUTH_URL = `https://${process.env.VERCEL_URL}`;
-  } else {
-    delete process.env.NEXTAUTH_URL;
-    delete process.env.AUTH_URL;
-  }
-}
-
 const resolvedAuthSecret =
   process.env.AUTH_SECRET ||
   process.env.NEXTAUTH_SECRET ||
@@ -27,8 +12,8 @@ export const authConfig: NextAuthConfig = {
   secret: resolvedAuthSecret,
   session: {
     strategy: "jwt",
-    maxAge: 7 * 24 * 60 * 60, // 7 days hard session expiry
-    updateAge: 15 * 60, // Refresh session window every 15 minutes
+    maxAge: 30 * 24 * 60 * 60, // 30 days session lifetime
+    updateAge: 12 * 60 * 60, // Refresh sliding session window every 12 hours
   },
   pages: {
     signIn: "/login",

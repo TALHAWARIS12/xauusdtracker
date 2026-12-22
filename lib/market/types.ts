@@ -5,6 +5,8 @@ export interface Candle {
   low: number;
   close: number;
   volume: number;
+  takerBuyVolume?: number;
+  tradesCount?: number;
 }
 
 export interface SwingLevels {
@@ -64,6 +66,8 @@ export interface LiveOrderFlow {
   buyRatio: number;
   sellRatio: number;
   recentTradesCount: number;
+  buyTradesCount?: number;
+  sellTradesCount?: number;
   lastTradeSide?: "BUY" | "SELL";
   lastTradePrice?: number;
   lastTradeQty?: number;

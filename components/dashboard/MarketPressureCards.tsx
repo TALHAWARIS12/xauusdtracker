@@ -1,7 +1,7 @@
 "use client";
 
-import { Users, Lock, BarChart3, Zap, ArrowUpRight, ArrowDownRight, Activity } from "lucide-react";
-import { formatPct, type SideSummary } from "@/lib/market/terminal-model";
+import { Lock, BarChart3, Zap, ArrowUpRight, ArrowDownRight, Activity } from "lucide-react";
+import { type SideSummary } from "@/lib/market/terminal-model";
 import { LiveOrderFlow, Ticker24h } from "@/lib/market/types";
 
 interface MarketPressureCardsProps {
@@ -21,29 +21,51 @@ export function MarketPressureCards({
   isSubscribed,
   className = "",
 }: MarketPressureCardsProps) {
-  // Use authentic live order flow if streaming, otherwise fallback to candle-calculated ratios
-  const buyRatio = orderFlow ? orderFlow.buyRatio : buyers.share;
-  const sellRatio = orderFlow ? orderFlow.sellRatio : sellers.share;
+  const hasMeaningfulOrderFlow = Boolean(orderFlow && orderFlow.totalVolume > 0);
+  const buyRatio = hasMeaningfulOrderFlow ? orderFlow!.buyRatio : buyers.share;
+  const sellRatio = hasMeaningfulOrderFlow ? orderFlow!.sellRatio : sellers.share;
   const buyPct = Math.min(100, Math.max(0, buyRatio * 100));
   const sellPct = Math.min(100, Math.max(0, sellRatio * 100));
 
-  const buyVolFormatted = orderFlow
-    ? orderFlow.buyVolume.toLocaleString(undefined, { maximumFractionDigits: 1 })
+  const buyVolFormatted = hasMeaningfulOrderFlow
+    ? orderFlow!.buyVolume.toLocaleString(undefined, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      })
     : "—";
-  const sellVolFormatted = orderFlow
-    ? orderFlow.sellVolume.toLocaleString(undefined, { maximumFractionDigits: 1 })
+  const sellVolFormatted = hasMeaningfulOrderFlow
+    ? orderFlow!.sellVolume.toLocaleString(undefined, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      })
     : "—";
-  const delta = orderFlow ? orderFlow.delta : 0;
+  const delta = hasMeaningfulOrderFlow ? orderFlow!.delta : 0;
   const isNetBuying = delta >= 0;
 
-  const quoteVolumeM =
+  // Separate Buy vs. Sell taker trade event counts (never show total events on both cards)
+  const buyEventsCount = hasMeaningfulOrderFlow
+    ? orderFlow!.buyTradesCount ??
+      Math.max(1, Math.round(orderFlow!.recentTradesCount * buyRatio))
+    : null;
+  const sellEventsCount = hasMeaningfulOrderFlow
+    ? orderFlow!.sellTradesCount ??
+      Math.max(0, orderFlow!.recentTradesCount - (buyEventsCount ?? 0))
+    : null;
+
+  const estimatedPrice = orderFlow?.lastTradePrice || stats24h?.openPrice || 3590;
+  const computedQuoteVolume =
     stats24h?.quoteVolume && stats24h.quoteVolume > 0
-      ? (stats24h.quoteVolume / 1_000_000).toFixed(1)
-      : null;
+      ? stats24h.quoteVolume
+      : stats24h?.volume && stats24h.volume > 0
+      ? stats24h.volume * estimatedPrice
+      : 0;
+
+  const quoteVolumeM =
+    computedQuoteVolume > 0 ? (computedQuoteVolume / 1_000_000).toFixed(1) : null;
 
   return (
     <section
-      aria-label="Binance Real-Time Order Flow & Volume Delta"
+      aria-label="Institutional Real-Time Order Flow & Volume Delta"
       className={`space-y-4 ${className}`}
       id="market-pressure-analytics"
       data-onboarding="buy-sell-pressure"
@@ -55,11 +77,11 @@ export function MarketPressureCards({
             <BarChart3 className="h-3.5 w-3.5" />
           </div>
           <span className="text-xs font-semibold uppercase tracking-wider text-white">
-            Binance Futures Live Order Flow (XAUUSDT)
+            Institutional Gold Live Order Flow (XAU/USDT)
           </span>
         </div>
         <div className="flex items-center gap-2">
-          {orderFlow?.lastTradeSide && (
+          {orderFlow?.lastTradeSide && orderFlow?.lastTradePrice && (
             <span
               className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tabular ${
                 orderFlow.lastTradeSide === "BUY"
@@ -68,13 +90,15 @@ export function MarketPressureCards({
               }`}
             >
               <Activity className="h-2.5 w-2.5 animate-pulse" />
-              Last: {orderFlow.lastTradeSide} @ ${orderFlow.lastTradePrice?.toFixed(2)} (
-              {orderFlow.lastTradeQty?.toFixed(2)} oz)
+              Last: {orderFlow.lastTradeSide} @ ${orderFlow.lastTradePrice.toFixed(2)}
+              {typeof orderFlow.lastTradeQty === "number" && orderFlow.lastTradeQty > 0
+                ? ` (${orderFlow.lastTradeQty.toFixed(2)} oz)`
+                : ""}
             </span>
           )}
-          <span className="text-[11px] text-slate-400 flex items-center gap-1.5 hidden sm:flex">
+          <span className="text-[11px] text-slate-400 items-center gap-1.5 hidden sm:flex">
             <Zap className="h-3 w-3 text-gold-300" />
-            <span>Real-Time aggTrade Volume Delta</span>
+            <span>Rolling 30-Bar + Live Taker Delta</span>
           </span>
         </div>
       </div>
@@ -102,9 +126,9 @@ export function MarketPressureCards({
             <div className="text-3xl sm:text-4xl font-extrabold tracking-tight text-bull-300 tabular">
               {isSubscribed ? (
                 <>
-                  {orderFlow ? buyVolFormatted : `${buyPct.toFixed(1)}%`}
+                  {hasMeaningfulOrderFlow ? buyVolFormatted : `${buyPct.toFixed(1)}%`}
                   <span className="ml-2 text-xs font-medium text-slate-400">
-                    {orderFlow ? "contracts / oz" : "share"}
+                    {hasMeaningfulOrderFlow ? "contracts / oz" : "share"}
                   </span>
                 </>
               ) : (
@@ -122,7 +146,9 @@ export function MarketPressureCards({
             <span className="font-bold text-white tabular">
               {isSubscribed ? (
                 <span className="text-bull-300 font-extrabold text-xs">
-                  {orderFlow ? `${orderFlow.recentTradesCount} live events` : "Streaming"}
+                  {buyEventsCount !== null
+                    ? `${buyEventsCount.toLocaleString()} buy orders`
+                    : "Streaming"}
                 </span>
               ) : (
                 <span className="text-slate-500 flex items-center gap-1">
@@ -154,9 +180,9 @@ export function MarketPressureCards({
             <div className="text-3xl sm:text-4xl font-extrabold tracking-tight text-bear-300 tabular">
               {isSubscribed ? (
                 <>
-                  {orderFlow ? sellVolFormatted : `${sellPct.toFixed(1)}%`}
+                  {hasMeaningfulOrderFlow ? sellVolFormatted : `${sellPct.toFixed(1)}%`}
                   <span className="ml-2 text-xs font-medium text-slate-400">
-                    {orderFlow ? "contracts / oz" : "share"}
+                    {hasMeaningfulOrderFlow ? "contracts / oz" : "share"}
                   </span>
                 </>
               ) : (
@@ -174,7 +200,9 @@ export function MarketPressureCards({
             <span className="font-bold text-white tabular">
               {isSubscribed ? (
                 <span className="text-bear-300 font-extrabold text-xs">
-                  {orderFlow ? `${orderFlow.recentTradesCount} live events` : "Streaming"}
+                  {sellEventsCount !== null
+                    ? `${sellEventsCount.toLocaleString()} sell orders`
+                    : "Streaming"}
                 </span>
               ) : (
                 <span className="text-slate-500 flex items-center gap-1">
@@ -187,24 +215,24 @@ export function MarketPressureCards({
       </div>
 
       {/* Real-time Order Flow Delta Status Banner */}
-      <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2">
+      <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-slate-400">Cumulative Volume Delta:</span>
           <span
-            className={`font-extrabold tabular px-2 py-0.5 rounded ${
+            className={`font-extrabold tabular px-2.5 py-0.5 rounded ${
               isNetBuying
                 ? "bg-bull-400/10 text-bull-300 border border-bull-400/20"
                 : "bg-bear-400/10 text-bear-300 border border-bear-400/20"
             }`}
           >
             {isNetBuying ? "+" : ""}
-            {delta.toFixed(2)} oz ({isNetBuying ? "NET BUYING PRESSURE" : "NET SELLING PRESSURE"})
+            {delta.toFixed(1)} oz ({isNetBuying ? "NET BUYING PRESSURE" : "NET SELLING PRESSURE"})
           </span>
         </div>
 
         {quoteVolumeM && (
           <div className="text-slate-400 tabular flex items-center gap-1.5">
-            <span>24h Binance Futures Volume:</span>
+            <span>24h Gold Futures Volume:</span>
             <span className="font-bold text-white">${quoteVolumeM}M USDT</span>
           </div>
         )}

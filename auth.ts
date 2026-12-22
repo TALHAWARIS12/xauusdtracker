@@ -17,8 +17,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
   session: {
     strategy: "jwt",
-    maxAge: 7 * 24 * 60 * 60,
-    updateAge: 15 * 60,
+    maxAge: 30 * 24 * 60 * 60,
+    updateAge: 12 * 60 * 60,
   },
   callbacks: {
     ...authConfig.callbacks,

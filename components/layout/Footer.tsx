@@ -99,7 +99,7 @@ export function Footer() {
       </div>
 
       <div className="border-t border-white/[0.04]">
-        <div className="container-app flex flex-col gap-3 py-6 text-xs text-slate-500 md:flex-row md:items-start md:justify-between">
+        <div className="container-app flex flex-col gap-3 pt-6 pb-20 sm:pb-8 text-xs text-slate-500 md:flex-row md:items-start md:justify-between">
           <div className="space-y-1">
             <p className="text-slate-400 font-medium">
               © {new Date().getUTCFullYear()} {COMPANY_INFO.legalName} ({COMPANY_INFO.brandName}). All rights reserved.

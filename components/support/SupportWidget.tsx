@@ -104,7 +104,7 @@ export function SupportWidget() {
   return (
     <div
       ref={widgetRef}
-      className="fixed bottom-5 right-5 z-50 flex flex-col items-end font-sans print:hidden"
+      className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-40 flex flex-col items-end font-sans print:hidden"
       id="support-complaint-widget"
     >
       {/* Popover / Modal Dialog */}
@@ -257,10 +257,10 @@ export function SupportWidget() {
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`group relative flex items-center gap-2.5 rounded-full border px-4 py-2.5 text-xs font-bold transition-all duration-300 cursor-pointer shadow-2xl ${
+        className={`group relative flex items-center gap-2 sm:gap-2.5 rounded-full border px-3 py-2 sm:px-4 sm:py-2.5 text-[11px] sm:text-xs font-bold transition-all duration-300 cursor-pointer shadow-2xl ${
           isOpen
             ? "border-gold-300 bg-ink-900 text-gold-300 shadow-gold scale-95"
-            : "border-gold-300/40 bg-gradient-to-r from-ink-950 via-ink-900 to-ink-950 text-white hover:border-gold-300 hover:shadow-[0_0_25px_rgba(242,185,59,0.35)] hover:scale-105"
+            : "border-gold-300/40 bg-gradient-to-r from-ink-950/95 via-ink-900/95 to-ink-950/95 backdrop-blur-md text-white hover:border-gold-300 hover:shadow-[0_0_25px_rgba(242,185,59,0.35)] hover:scale-105"
         }`}
         aria-label="Got any complaints? Contact support"
         id="support-widget-trigger-btn"

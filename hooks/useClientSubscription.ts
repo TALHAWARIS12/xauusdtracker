@@ -19,9 +19,14 @@ export interface ClientSubscriptionState {
   daysRemaining: number | null;
 }
 
-const AUTH_HINT_STORAGE_KEY = "xauusd_auth_hint_v1";
+const AUTH_HINT_STORAGE_KEY = "xauusd_auth_hint_v2";
 const SESSION_CACHE_KEY = "xauusd_sub_snapshot_v1";
+const JWT_RENEW_STORAGE_KEY = "xauusd_jwt_renewed_at_v1";
 const MIN_REFRESH_INTERVAL_MS = 60_000; // Strictly >= 60s minimum cooldown
+const ANON_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12h cache for confirmed anonymous visitors
+const JWT_SLIDING_RENEW_MS = 12 * 60 * 60 * 1000; // Extend HttpOnly NextAuth cookie every 12h
+
+const BOT_UA_REGEX = /bot|crawler|spider|crawling|headless|lighthouse|pingdom|uptimerobot/i;
 
 const DEFAULT_STATE: ClientSubscriptionState = {
   loaded: false,
@@ -49,13 +54,19 @@ function notifyListeners() {
   listeners.forEach((l) => l());
 }
 
+function isAutomatedBot(): boolean {
+  if (typeof navigator === "undefined") return true;
+  if (navigator.webdriver) return true;
+  return BOT_UA_REGEX.test(navigator.userAgent || "");
+}
+
 export function setClientAuthHint(loggedIn: boolean) {
   if (typeof window === "undefined") return;
   try {
     if (loggedIn) {
       window.localStorage.setItem(AUTH_HINT_STORAGE_KEY, "1");
     } else {
-      window.localStorage.removeItem(AUTH_HINT_STORAGE_KEY);
+      window.localStorage.setItem(AUTH_HINT_STORAGE_KEY, `0:${Date.now()}`);
       window.sessionStorage.removeItem(SESSION_CACHE_KEY);
       document.cookie =
         "xauusd_logged_in=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
@@ -66,14 +77,51 @@ export function setClientAuthHint(loggedIn: boolean) {
   } catch {}
 }
 
-function hasClientAuthHint(): boolean {
-  if (typeof window === "undefined") return false;
+/**
+ * Determines whether the browser should check `/api/subscription/status`:
+ * - `true` if `xauusd_logged_in=1` cookie or `localStorage === "1"` (known signed-in user)
+ * - `true` ONCE if `localStorage` has no entry yet (`null`) and visitor is a real browser
+ *   (crucial so pre-existing users holding an `HttpOnly` NextAuth session cookie are automatically
+ *   detected and never shown as logged out on static/ISR pages!)
+ * - `false` for bots or browsers already confirmed unauthenticated (`0:<timestamp>`) within 12h.
+ */
+export function shouldVerifySessionOnClient(): boolean {
+  if (typeof window === "undefined" || isAutomatedBot()) return false;
   try {
     if (document.cookie.includes("xauusd_logged_in=1")) return true;
-    if (window.localStorage.getItem(AUTH_HINT_STORAGE_KEY) === "1") return true;
     if (window.sessionStorage.getItem(SESSION_CACHE_KEY)) return true;
+
+    const hint = window.localStorage.getItem(AUTH_HINT_STORAGE_KEY);
+    if (hint === "1") return true;
+    if (hint && hint.startsWith("0:")) {
+      const ts = Number(hint.slice(2));
+      if (Number.isFinite(ts) && Date.now() - ts < ANON_CACHE_TTL_MS) {
+        return false;
+      }
+    }
+    // Unknown state (first visit after deploy): check once to discover any HttpOnly NextAuth cookie
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Triggers NextAuth's `/api/auth/session` endpoint at most once every 12 hours for
+ * authenticated users so NextAuth rotates & extends the rolling 30-day HttpOnly JWT cookie
+ * (Server Components cannot write `Set-Cookie`, so active `/dashboard` users otherwise wouldn't slide).
+ */
+function maybeRenewSlidingJwtCookie() {
+  if (typeof window === "undefined") return;
+  try {
+    const lastRenewed = Number(window.localStorage.getItem(JWT_RENEW_STORAGE_KEY) || "0");
+    if (Date.now() - lastRenewed < JWT_SLIDING_RENEW_MS) return;
+    window.localStorage.setItem(JWT_RENEW_STORAGE_KEY, String(Date.now()));
+    void fetch("/api/auth/session", {
+      cache: "no-store",
+      credentials: "same-origin",
+    }).catch(() => null);
   } catch {}
-  return false;
 }
 
 function loadCachedSessionSnapshot(): boolean {
@@ -125,6 +173,11 @@ export function hydrateClientSubscription(partial: Partial<ClientSubscriptionSta
         window.localStorage.setItem(AUTH_HINT_STORAGE_KEY, "1");
       } catch {}
       persistSessionSnapshot(storeState);
+      maybeRenewSlidingJwtCookie();
+    } else {
+      try {
+        window.localStorage.setItem(AUTH_HINT_STORAGE_KEY, `0:${Date.now()}`);
+      } catch {}
     }
   }
   notifyListeners();
@@ -192,6 +245,7 @@ export async function refreshClientSubscription(options?: {
           window.localStorage.setItem(AUTH_HINT_STORAGE_KEY, "1");
         } catch {}
         persistSessionSnapshot(next);
+        maybeRenewSlidingJwtCookie();
       } else {
         setClientAuthHint(false);
       }
@@ -229,7 +283,7 @@ export function useClientSubscription(initialSeed?: Partial<ClientSubscriptionSt
       const restored = loadCachedSessionSnapshot();
       if (restored) {
         setState(storeState);
-      } else if (hasClientAuthHint()) {
+      } else if (shouldVerifySessionOnClient()) {
         void refreshClientSubscription();
       } else if (!storeState.loaded) {
         storeState = { ...DEFAULT_STATE, loaded: true };

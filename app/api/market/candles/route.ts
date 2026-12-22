@@ -6,6 +6,7 @@ const CDN_CACHE_HEADERS = {
 } as const;
 
 const MEMORY_TTL_MS = 30_000;
+const GATE_XAU_QUANTO = 0.0001;
 
 const BINANCE_INTERVAL_MAP: Record<string, string> = {
   "1M": "1m",
@@ -54,21 +55,29 @@ async function resolveUpstreamCandles(
     const fapiUrl = `https://fapi.binance.com/fapi/v1/klines?symbol=XAUUSDT&interval=${binanceInterval}&limit=${limit}`;
     const res = await fetch(fapiUrl, {
       cache: "no-store",
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(3000),
     });
 
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0) {
         const candles: Candle[] = data
-          .map((item: (number | string)[]) => ({
-            time: Math.floor(Number(item[0]) / 1000),
-            open: parseFloat(String(item[1])),
-            high: parseFloat(String(item[2])),
-            low: parseFloat(String(item[3])),
-            close: parseFloat(String(item[4])),
-            volume: parseFloat(String(item[5])) || 0,
-          }))
+          .map((item: (number | string)[]) => {
+            const takerBuyVolume =
+              item[9] !== undefined ? parseFloat(String(item[9])) : undefined;
+            const tradesCount =
+              item[8] !== undefined ? Number(item[8]) : undefined;
+            return {
+              time: Math.floor(Number(item[0]) / 1000),
+              open: parseFloat(String(item[1])),
+              high: parseFloat(String(item[2])),
+              low: parseFloat(String(item[3])),
+              close: parseFloat(String(item[4])),
+              volume: parseFloat(String(item[5])) || 0,
+              ...(Number.isFinite(takerBuyVolume) ? { takerBuyVolume } : {}),
+              ...(Number.isFinite(tradesCount) ? { tradesCount } : {}),
+            };
+          })
           .filter((c: Candle) => Number.isFinite(c.close) && c.close > 0)
           .sort((a: Candle, b: Candle) => a.time - b.time);
 
@@ -83,17 +92,54 @@ async function resolveUpstreamCandles(
       }
     }
   } catch (err) {
-    console.warn("Server API: Binance Futures klines unavailable, trying Bybit...", err);
+    console.warn("Server API: Binance Futures klines unavailable, trying Gate.io XAU_USDT...", err);
   }
 
-  // 2. Try Bybit XAUUSDT (Direct Institutional Spot/Index Track)
+  // 2. Try Gate.io Institutional Gold Futures (XAU_USDT — US-accessible, exact spot XAU/USD parity)
+  try {
+    const gateUrl = `https://api.gateio.ws/api/v4/futures/usdt/candlesticks?contract=XAU_USDT&interval=${binanceInterval}&limit=${limit}`;
+    const res = await fetch(gateUrl, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(3500),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        const candles: Candle[] = data
+          .map((item: { t: number | string; o: string; h: string; l: string; c: string; v?: number | string }) => ({
+            time: Math.floor(Number(item.t)),
+            open: parseFloat(item.o),
+            high: parseFloat(item.h),
+            low: parseFloat(item.l),
+            close: parseFloat(item.c),
+            volume: Number(((Number(item.v ?? 0) || 0) * GATE_XAU_QUANTO).toFixed(3)) || 0.1,
+          }))
+          .filter((c: Candle) => Number.isFinite(c.close) && c.close > 0)
+          .sort((a: Candle, b: Candle) => a.time - b.time);
+
+        if (candles.length > 0) {
+          return {
+            candles,
+            source: "Institutional Gold Futures (XAU/USDT)",
+            timeframe,
+            count: candles.length,
+          };
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Server API: Gate.io XAU_USDT klines unavailable, trying Bybit...", err);
+  }
+
+  // 3. Try Bybit XAUUSDT (Direct Institutional Spot/Index Track)
   const bybitInterval = BYBIT_INTERVAL_MAP[timeframe] || "1";
   const bybitUrl = `https://api.bybit.com/v5/market/kline?category=linear&symbol=XAUUSDT&interval=${bybitInterval}&limit=${limit}`;
 
   try {
     const res = await fetch(bybitUrl, {
       cache: "no-store",
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(3000),
     });
 
     if (res.ok) {
@@ -122,44 +168,7 @@ async function resolveUpstreamCandles(
       }
     }
   } catch (err) {
-    console.warn("Server API: Bybit klines unavailable, falling back to Binance mirror...", err);
-  }
-
-  // 3. Try Binance Public Vision Mirror (PAXGUSDT)
-  try {
-    const binanceUrl = `https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=${binanceInterval}&limit=${limit}`;
-    const res = await fetch(binanceUrl, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(3500),
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        const candles: Candle[] = data
-          .map((item: (number | string)[]) => ({
-            time: Math.floor(Number(item[0]) / 1000),
-            open: parseFloat(String(item[1])),
-            high: parseFloat(String(item[2])),
-            low: parseFloat(String(item[3])),
-            close: parseFloat(String(item[4])),
-            volume: parseFloat(String(item[5])) || 0,
-          }))
-          .filter((c: Candle) => Number.isFinite(c.close) && c.close > 0)
-          .sort((a: Candle, b: Candle) => a.time - b.time);
-
-        if (candles.length > 0) {
-          return {
-            candles,
-            source: "Binance Bullion Engine (PAXG/USDT)",
-            timeframe,
-            count: candles.length,
-          };
-        }
-      }
-    }
-  } catch (err) {
-    console.warn("Server API: Binance mirror klines unavailable:", err);
+    console.warn("Server API: Bybit klines unavailable:", err);
   }
 
   return null;

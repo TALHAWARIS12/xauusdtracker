@@ -234,7 +234,7 @@ export async function loginUser(
     const cookieStore = await cookies();
     cookieStore.set("xauusd_logged_in", "1", {
       path: "/",
-      maxAge: 7 * 24 * 60 * 60,
+      maxAge: 30 * 24 * 60 * 60,
       sameSite: "lax",
       httpOnly: false,
     });
