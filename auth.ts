@@ -25,6 +25,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async jwt({ token, user }) {
       if (user) {
         token.id = user.id;
+        token.email = user.email ?? token.email;
         token.role = user.role ?? "USER";
         token.status = user.status ?? "ACTIVE";
         token.tokenVersion = user.tokenVersion ?? 0;
@@ -39,7 +40,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
       // Periodically re-verify user role, status, and tokenVersion against DB
       // so suspended, demoted, or password-reset sessions cannot persist.
-      const userId = typeof token.id === "string" ? token.id : null;
+      const userId =
+        typeof token.id === "string" && token.id
+          ? token.id
+          : typeof token.sub === "string" && token.sub
+          ? token.sub
+          : null;
+      if (userId && !token.id) {
+        token.id = userId;
+      }
       const lastVerified =
         typeof token.lastVerifiedAt === "number" ? token.lastVerifiedAt : 0;
 
@@ -48,24 +57,35 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           const dbUser = await prisma.user.findUnique({
             where: { id: userId },
             select: {
+              id: true,
+              email: true,
               role: true,
               status: true,
               tokenVersion: true,
             },
           });
 
-          if (
-            !dbUser ||
-            dbUser.status !== "ACTIVE" ||
-            (typeof token.tokenVersion === "number" &&
-              dbUser.tokenVersion !== token.tokenVersion)
-          ) {
+          if (!dbUser || dbUser.status !== "ACTIVE") {
             token.revoked = true;
             token.status = "SUSPENDED";
             token.role = "USER";
             return token;
           }
 
+          if (
+            typeof token.tokenVersion === "number" &&
+            dbUser.tokenVersion !== token.tokenVersion
+          ) {
+            // Password was reset or role/security version rotated: revoke stale JWT
+            // without mislabeling the user account as SUSPENDED.
+            token.revoked = true;
+            token.status = dbUser.status;
+            token.role = "USER";
+            return token;
+          }
+
+          token.id = dbUser.id;
+          token.email = dbUser.email ?? token.email;
           token.role = dbUser.role;
           token.status = dbUser.status;
           token.tokenVersion = dbUser.tokenVersion;

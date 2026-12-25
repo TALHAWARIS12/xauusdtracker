@@ -7,6 +7,7 @@ import { PaywallGateOverlay } from "@/components/dashboard/PaywallGateOverlay";
 interface TradeSetupCardProps {
   evaluation: TradeSetupResult | null;
   isSubscribed: boolean;
+  isAuthenticated?: boolean;
   isExpired?: boolean;
   expiredDateLabel?: string | null;
   renewHref?: string;
@@ -15,6 +16,7 @@ interface TradeSetupCardProps {
 export function TradeSetupCard({
   evaluation,
   isSubscribed,
+  isAuthenticated = true,
   isExpired = false,
   expiredDateLabel = null,
   renewHref = "/pricing",
@@ -174,6 +176,7 @@ export function TradeSetupCard({
       {!isSubscribed && (
         <PaywallGateOverlay
           isExpired={isExpired}
+          isAuthenticated={isAuthenticated}
           heading={
             isExpired
               ? "Your Pro Subscription Has Expired"

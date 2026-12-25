@@ -3,10 +3,12 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   XCircle,
   ArrowRight,
+  LogIn,
   RefreshCw,
   ShieldCheck,
   Zap,
@@ -14,6 +16,10 @@ import {
   Sparkles,
 } from "lucide-react";
 import { COMPANY_INFO } from "@/lib/company";
+import {
+  clearClientSubscriptionCache,
+  refreshClientSubscription,
+} from "@/hooks/useClientSubscription";
 
 interface PaymentStatusClientProps {
   initialOrderId?: string | null;
@@ -32,6 +38,10 @@ interface TransactionDetails {
   provider?: string;
   confirmedAt?: string | null;
   isSubscribed?: boolean;
+  sessionAuthenticated?: boolean;
+  sessionMatchesPayer?: boolean;
+  sessionEmail?: string | null;
+  payerEmailHint?: string | null;
 }
 
 export function PaymentStatusClient({
@@ -83,7 +93,10 @@ export function PaymentStatusClient({
         queryParams.set("invoice_id", invoiceId);
       }
       const queryStr = queryParams.toString();
-      const res = await fetch(`/api/payment/status${queryStr ? `?${queryStr}` : ""}`);
+      const res = await fetch(`/api/payment/status${queryStr ? `?${queryStr}` : ""}`, {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
 
       if (!res.ok) {
         if (res.status === 404 && urlStatus === "cancelled") {
@@ -99,6 +112,9 @@ export function PaymentStatusClient({
 
       if (data.status === "COMPLETED" || data.isSubscribed) {
         setDisplayState("SUCCESS");
+        // Immediately invalidate any stale Free cache and sync live Pro state into Header & Dashboard
+        clearClientSubscriptionCache();
+        void refreshClientSubscription({ force: true });
       } else if (
         data.status === "FAILED" ||
         data.status === "REFUNDED" ||
@@ -265,25 +281,91 @@ export function PaymentStatusClient({
               </div>
             </div>
 
+            {/* Session / Account Verification Callout (prevents paid users landing on Free Dashboard while signed out or on wrong account) */}
+            {details && details.sessionMatchesPayer === false && (
+              <div
+                role="alert"
+                className="rounded-xl border border-gold-400/45 bg-gold-500/10 p-4 text-left text-xs space-y-2"
+                id="payment-session-mismatch-alert"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="h-4 w-4 text-gold-300 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-bold text-white">
+                      {details.sessionAuthenticated
+                        ? "You are signed into a different account"
+                        : "Sign in to unlock your Pro dashboard"}
+                    </p>
+                    <p className="text-slate-200 leading-relaxed">
+                      {details.sessionAuthenticated ? (
+                        <>
+                          Your Pro subscription is active on{" "}
+                          <strong className="text-gold-300 font-mono">
+                            {details.payerEmailHint || "your checkout email"}
+                          </strong>
+                          , but this browser is currently signed in as{" "}
+                          <strong className="text-white font-mono">
+                            {details.sessionEmail}
+                          </strong>
+                          . Sign out and sign in with your checkout email to see Pro unlocked.
+                        </>
+                      ) : (
+                        <>
+                          Your Pro subscription is active on{" "}
+                          <strong className="text-gold-300 font-mono">
+                            {details.payerEmailHint || "your checkout email"}
+                          </strong>
+                          . Sign in with that exact email below so the dashboard unlocks Pro instead of showing the free preview.
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Action Buttons */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-              <Link
-                href="/terminal"
-                className="btn-primary py-3 text-sm font-semibold shadow-gold"
-                id="btn-open-terminal"
-              >
-                <Zap className="h-4 w-4" />
-                <span>Launch Terminal</span>
-              </Link>
-              <Link
-                href="/dashboard"
-                className="btn-secondary py-3 text-sm font-semibold"
-                id="btn-open-dashboard"
-              >
-                <span>Account Dashboard</span>
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
+            {details && details.sessionMatchesPayer === false ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <Link
+                  href="/login?callbackUrl=/dashboard"
+                  className="btn-primary py-3 text-sm font-semibold shadow-gold"
+                  id="btn-signin-pro-access"
+                >
+                  <LogIn className="h-4 w-4" />
+                  <span>Sign In to Unlock Pro</span>
+                </Link>
+                <Link
+                  href="/forgot-password"
+                  className="btn-secondary py-3 text-sm font-semibold"
+                  id="btn-need-password-help"
+                >
+                  <span>Need Password Reset?</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <Link
+                  href="/dashboard?payment=success"
+                  prefetch={false}
+                  className="btn-primary py-3 text-sm font-semibold shadow-gold"
+                  id="btn-open-terminal"
+                >
+                  <Zap className="h-4 w-4" />
+                  <span>Launch Pro Dashboard</span>
+                </Link>
+                <Link
+                  href="/account"
+                  prefetch={false}
+                  className="btn-secondary py-3 text-sm font-semibold"
+                  id="btn-open-dashboard"
+                >
+                  <span>Account Overview</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+            )}
           </div>
         )}
 
@@ -337,7 +419,7 @@ export function PaymentStatusClient({
                   }`}
                 />
                 <span className="font-medium">
-                  Auto-checking status every 3s (Check #{pollCount + 1})...
+                  Auto-checking status every {isPaybill ? "60s" : "30s"} (Check #{pollCount + 1})...
                 </span>
               </div>
               <button

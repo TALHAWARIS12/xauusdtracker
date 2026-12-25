@@ -104,7 +104,11 @@ export async function listSubscriptions(params: ListSubscriptionsParams) {
         planPriceUsd: sub.plan?.priceUsd ?? null,
         billingInterval: sub.plan?.billingInterval ?? null,
         rawStatus: sub.status,
-        effectiveStatus: deriveEffectiveSubscriptionStatus(sub, now),
+        effectiveStatus: deriveEffectiveSubscriptionStatus(
+          sub,
+          now,
+          sub.user.status
+        ),
         source: sub.source,
         currentPeriodEnd: sub.currentPeriodEnd?.toISOString() ?? null,
         createdAt: sub.createdAt.toISOString(),

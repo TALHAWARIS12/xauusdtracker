@@ -37,7 +37,7 @@ interface SubscriptionItem {
   planPriceUsd: number | null;
   billingInterval: string | null;
   rawStatus: string;
-  effectiveStatus: "ACTIVE" | "EXPIRED" | "INACTIVE" | "CANCELED";
+  effectiveStatus: "ACTIVE" | "EXPIRED" | "INACTIVE" | "CANCELED" | "SUSPENDED";
   source: string;
   currentPeriodEnd: string | null;
   updatedAt: string;

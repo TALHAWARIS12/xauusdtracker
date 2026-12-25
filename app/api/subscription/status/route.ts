@@ -3,6 +3,13 @@ import { auth } from "@/auth";
 import { getUserSubscription } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+  Pragma: "no-cache",
+  Vary: "Cookie",
+} as const;
 
 /**
  * Live authenticated subscription verification endpoint.
@@ -11,7 +18,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const session = await auth();
-    if (!session?.user?.id) {
+    if (!session?.user?.id && !session?.user?.email) {
       const unauthRes = NextResponse.json(
         {
           authenticated: false,
@@ -28,18 +35,21 @@ export async function GET() {
           daysExpired: null,
           daysRemaining: null,
         },
-        { headers: { "Cache-Control": "no-store, max-age=0" } }
+        { headers: NO_STORE_HEADERS }
       );
       unauthRes.cookies.delete("xauusd_logged_in");
       return unauthRes;
     }
 
-    const sub = await getUserSubscription(session.user.id);
+    const sub = await getUserSubscription(session.user.id, {
+      email: session.user.email,
+      throwOnDbError: true,
+    });
 
     const res = NextResponse.json(
       {
         authenticated: true,
-        userId: session.user.id,
+        userId: session.user.id ?? null,
         email: session.user.email ?? null,
         role: session.user.role ?? "USER",
         isSubscribed: sub.isSubscribed,
@@ -54,7 +64,7 @@ export async function GET() {
         daysExpired: sub.daysExpired,
         daysRemaining: sub.daysRemaining,
       },
-      { headers: { "Cache-Control": "no-store, max-age=0" } }
+      { headers: NO_STORE_HEADERS }
     );
 
     // Sync client indicator cookie so pre-existing logged-in users with HttpOnly JWTs stay recognized on static/ISR pages
@@ -70,7 +80,7 @@ export async function GET() {
     console.error("[api/subscription/status] Failed to check status:", error);
     return NextResponse.json(
       { error: "Unable to verify subscription status." },
-      { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

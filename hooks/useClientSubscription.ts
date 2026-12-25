@@ -22,7 +22,8 @@ export interface ClientSubscriptionState {
 const AUTH_HINT_STORAGE_KEY = "xauusd_auth_hint_v2";
 const SESSION_CACHE_KEY = "xauusd_sub_snapshot_v1";
 const JWT_RENEW_STORAGE_KEY = "xauusd_jwt_renewed_at_v1";
-const MIN_REFRESH_INTERVAL_MS = 60_000; // Strictly >= 60s minimum cooldown
+const MIN_REFRESH_INTERVAL_MS = 60_000; // 60s cooldown for active Pro subscribers
+const UNSUBSCRIBED_REFRESH_COOLDOWN_MS = 10_000; // 10s cooldown for logged-in Free users awaiting activation
 const ANON_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12h cache for confirmed anonymous visitors
 const JWT_SLIDING_RENEW_MS = 12 * 60 * 60 * 1000; // Extend HttpOnly NextAuth cookie every 12h
 
@@ -60,11 +61,48 @@ function isAutomatedBot(): boolean {
   return BOT_UA_REGEX.test(navigator.userAgent || "");
 }
 
+export function hasLoggedInCookie(): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    return document.cookie
+      .split(";")
+      .some((part) => part.trim() === "xauusd_logged_in=1");
+  } catch {
+    return false;
+  }
+}
+
+export function getClientSubscriptionSnapshot(): ClientSubscriptionState {
+  return storeState;
+}
+
+export function subscribeClientSubscription(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/**
+ * Clears cached anonymous/free subscription snapshots without marking the user signed out.
+ * Called right before sign-in or after payment completion so the next read fetches live DB truth.
+ */
+export function clearClientSubscriptionCache() {
+  lastFetchedAt = 0;
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(SESSION_CACHE_KEY);
+    window.localStorage.removeItem(AUTH_HINT_STORAGE_KEY);
+  } catch {}
+}
+
 export function setClientAuthHint(loggedIn: boolean) {
   if (typeof window === "undefined") return;
   try {
     if (loggedIn) {
       window.localStorage.setItem(AUTH_HINT_STORAGE_KEY, "1");
+      window.sessionStorage.removeItem(SESSION_CACHE_KEY);
+      lastFetchedAt = 0;
     } else {
       window.localStorage.setItem(AUTH_HINT_STORAGE_KEY, `0:${Date.now()}`);
       window.sessionStorage.removeItem(SESSION_CACHE_KEY);
@@ -88,7 +126,7 @@ export function setClientAuthHint(loggedIn: boolean) {
 export function shouldVerifySessionOnClient(): boolean {
   if (typeof window === "undefined" || isAutomatedBot()) return false;
   try {
-    if (document.cookie.includes("xauusd_logged_in=1")) return true;
+    if (hasLoggedInCookie()) return true;
     if (window.sessionStorage.getItem(SESSION_CACHE_KEY)) return true;
 
     const hint = window.localStorage.getItem(AUTH_HINT_STORAGE_KEY);
@@ -133,7 +171,18 @@ function loadCachedSessionSnapshot(): boolean {
       state: ClientSubscriptionState;
       savedAt: number;
     };
-    if (parsed?.state && Date.now() - parsed.savedAt < MIN_REFRESH_INTERVAL_MS) {
+    if (!parsed?.state) return false;
+
+    // Never trust a cached unauthenticated snapshot if the logged-in cookie is now present
+    if (!parsed.state.authenticated && hasLoggedInCookie()) {
+      window.sessionStorage.removeItem(SESSION_CACHE_KEY);
+      return false;
+    }
+
+    const ttlMs = parsed.state.isSubscribed
+      ? MIN_REFRESH_INTERVAL_MS
+      : UNSUBSCRIBED_REFRESH_COOLDOWN_MS;
+    if (Date.now() - parsed.savedAt < ttlMs) {
       storeState = { ...parsed.state, loaded: true };
       lastFetchedAt = parsed.savedAt;
       return true;
@@ -159,12 +208,22 @@ function persistSessionSnapshot(next: ClientSubscriptionState) {
 export function hydrateClientSubscription(partial: Partial<ClientSubscriptionState>) {
   const authenticated =
     partial.authenticated ?? Boolean(partial.userId || partial.email);
-  storeState = {
-    ...storeState,
-    ...partial,
-    authenticated,
-    loaded: true,
-  };
+
+  if (!authenticated) {
+    storeState = {
+      ...DEFAULT_STATE,
+      ...partial,
+      authenticated: false,
+      loaded: true,
+    };
+  } else {
+    storeState = {
+      ...storeState,
+      ...partial,
+      authenticated: true,
+      loaded: true,
+    };
+  }
   lastFetchedAt = Date.now();
 
   if (typeof window !== "undefined") {
@@ -174,9 +233,10 @@ export function hydrateClientSubscription(partial: Partial<ClientSubscriptionSta
       } catch {}
       persistSessionSnapshot(storeState);
       maybeRenewSlidingJwtCookie();
-    } else {
+    } else if (!hasLoggedInCookie()) {
       try {
         window.localStorage.setItem(AUTH_HINT_STORAGE_KEY, `0:${Date.now()}`);
+        window.sessionStorage.removeItem(SESSION_CACHE_KEY);
       } catch {}
     }
   }
@@ -185,14 +245,17 @@ export function hydrateClientSubscription(partial: Partial<ClientSubscriptionSta
 
 /**
  * Deduplicated, visibility-aware refresh against `/api/subscription/status`.
- * Enforces a strict 60-second minimum interval across all mounted components unless `force` is set.
+ * Bypasses cooldown immediately when `force` is set OR when `xauusd_logged_in=1` cookie
+ * indicates a fresh login transition that the client store hasn't picked up yet.
  */
 export async function refreshClientSubscription(options?: {
   force?: boolean;
 }): Promise<ClientSubscriptionState> {
   if (typeof window === "undefined") return storeState;
 
-  const force = Boolean(options?.force);
+  const authTransitionDetected = hasLoggedInCookie() && !storeState.authenticated;
+  const force = Boolean(options?.force) || authTransitionDetected;
+
   if (
     !force &&
     typeof document !== "undefined" &&
@@ -202,7 +265,12 @@ export async function refreshClientSubscription(options?: {
   }
 
   const now = Date.now();
-  if (!force && lastFetchedAt > 0 && now - lastFetchedAt < MIN_REFRESH_INTERVAL_MS) {
+  const cooldownMs =
+    storeState.authenticated && !storeState.isSubscribed
+      ? UNSUBSCRIBED_REFRESH_COOLDOWN_MS
+      : MIN_REFRESH_INTERVAL_MS;
+
+  if (!force && lastFetchedAt > 0 && now - lastFetchedAt < cooldownMs) {
     return storeState;
   }
 
@@ -216,26 +284,29 @@ export async function refreshClientSubscription(options?: {
         cache: "no-store",
         credentials: "same-origin",
       });
+      // On 5xx / transient DB error, keep existing client state instead of flashing Free
       if (!res.ok) return storeState;
       const data = await res.json();
 
       const authenticated = Boolean(data.authenticated);
-      const next: ClientSubscriptionState = {
-        loaded: true,
-        authenticated,
-        userId: data.userId ?? storeState.userId ?? null,
-        email: data.email ?? storeState.email ?? null,
-        role: data.role ?? storeState.role ?? null,
-        isSubscribed: Boolean(data.isSubscribed),
-        isExpired: Boolean(data.isExpired),
-        status: data.status ?? "INACTIVE",
-        planId: data.planId ?? null,
-        previousPlanId: data.previousPlanId ?? null,
-        planName: data.planName ?? null,
-        currentPeriodEnd: data.currentPeriodEnd ?? null,
-        daysExpired: data.daysExpired ?? null,
-        daysRemaining: data.daysRemaining ?? null,
-      };
+      const next: ClientSubscriptionState = authenticated
+        ? {
+            loaded: true,
+            authenticated: true,
+            userId: data.userId ?? null,
+            email: data.email ?? null,
+            role: data.role ?? "USER",
+            isSubscribed: Boolean(data.isSubscribed),
+            isExpired: Boolean(data.isExpired),
+            status: data.status ?? "INACTIVE",
+            planId: data.planId ?? null,
+            previousPlanId: data.previousPlanId ?? null,
+            planName: data.planName ?? null,
+            currentPeriodEnd: data.currentPeriodEnd ?? null,
+            daysExpired: data.daysExpired ?? null,
+            daysRemaining: data.daysRemaining ?? null,
+          }
+        : { ...DEFAULT_STATE, loaded: true };
 
       storeState = next;
       lastFetchedAt = Date.now();
@@ -264,7 +335,10 @@ export async function refreshClientSubscription(options?: {
 
 export function useClientSubscription(initialSeed?: Partial<ClientSubscriptionState>) {
   const [state, setState] = useState<ClientSubscriptionState>(() => {
-    if (initialSeed && (initialSeed.userId || initialSeed.email || initialSeed.authenticated !== undefined)) {
+    if (
+      initialSeed &&
+      (initialSeed.userId || initialSeed.email || initialSeed.authenticated !== undefined)
+    ) {
       return {
         ...storeState,
         ...initialSeed,
@@ -279,6 +353,9 @@ export function useClientSubscription(initialSeed?: Partial<ClientSubscriptionSt
   useEffect(() => {
     if (initialSeed && (initialSeed.userId || initialSeed.email)) {
       hydrateClientSubscription(initialSeed);
+    } else if (hasLoggedInCookie() && !storeState.authenticated) {
+      // Fresh login transition: bypass stale anonymous cache and fetch live DB truth
+      void refreshClientSubscription({ force: true });
     } else {
       const restored = loadCachedSessionSnapshot();
       if (restored) {

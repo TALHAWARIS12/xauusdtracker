@@ -16,11 +16,13 @@ import {
 import { getUserSubscription } from "@/lib/subscription";
 import { ChangePasswordForm } from "@/components/account/ChangePasswordForm";
 import { ReferralPanel } from "@/components/account/ReferralPanel";
+import { ClientSubscriptionSync } from "@/components/layout/ClientSubscriptionSync";
 import { getReferralStats } from "@/actions/referral-actions";
 import { NOINDEX_ROBOTS } from "@/lib/seo";
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export const metadata: Metadata = {
   title: "Account Overview",
@@ -36,7 +38,9 @@ export default async function AccountPage() {
   }
 
   // Enforces live expiry check and immediately revokes overdue ACTIVE rows in PostgreSQL
-  const subInfo = await getUserSubscription(session.user.id);
+  const subInfo = await getUserSubscription(session.user.id, {
+    email: session.user.email,
+  });
 
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
@@ -77,6 +81,23 @@ export default async function AccountPage() {
 
   return (
     <div className="container-app py-10 max-w-4xl space-y-8">
+      <ClientSubscriptionSync
+        authenticated
+        userId={user.id}
+        email={user.email}
+        role={user.role}
+        isSubscribed={subInfo.isSubscribed}
+        isExpired={subInfo.isExpired}
+        status={subInfo.status}
+        planId={subInfo.planId}
+        previousPlanId={subInfo.previousPlanId}
+        planName={subInfo.planName}
+        currentPeriodEnd={
+          subInfo.currentPeriodEnd ? subInfo.currentPeriodEnd.toISOString() : null
+        }
+        daysExpired={subInfo.daysExpired}
+        daysRemaining={subInfo.daysRemaining}
+      />
       {/* Header Banner */}
       <div className="card p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">

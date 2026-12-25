@@ -6,7 +6,10 @@ import { AdminServiceError } from "@/lib/admin/http";
 import { recordAuditEvent } from "@/lib/admin/audit";
 import { activateSuccessfulPayment } from "@/lib/payment-activation";
 import { getPlanById } from "@/lib/plan-config";
-import { AdminActor } from "@/lib/admin/users-service";
+import {
+  AdminActor,
+  deriveEffectiveSubscriptionStatus,
+} from "@/lib/admin/users-service";
 
 export interface ListPaymentsParams {
   page: number;
@@ -84,8 +87,14 @@ export async function listPayments(params: ListPaymentsParams) {
           select: {
             id: true,
             email: true,
+            status: true,
             subscription: {
-              select: { status: true, source: true, currentPeriodEnd: true },
+              select: {
+                status: true,
+                source: true,
+                currentPeriodEnd: true,
+                updatedAt: true,
+              },
             },
           },
         },
@@ -97,6 +106,8 @@ export async function listPayments(params: ListPaymentsParams) {
       _count: { id: true },
     }),
   ]);
+
+  const now = new Date();
 
   return {
     items: rows.map((p) => ({
@@ -110,7 +121,11 @@ export async function listPayments(params: ListPaymentsParams) {
       status: p.status,
       createdAt: p.createdAt.toISOString(),
       confirmedAt: p.confirmedAt?.toISOString() ?? null,
-      userSubscriptionStatus: p.user.subscription?.status ?? "INACTIVE",
+      userSubscriptionStatus: deriveEffectiveSubscriptionStatus(
+        p.user.subscription,
+        now,
+        p.user.status
+      ),
     })),
     summary: {
       matchingCount: summaryAgg._count.id,
@@ -147,6 +162,8 @@ export async function getPaymentDetail(paymentId: string) {
     throw new AdminServiceError("Payment record not found.", 404, "PAYMENT_NOT_FOUND");
   }
 
+  const now = new Date();
+
   return {
     id: payment.id,
     userId: payment.userId,
@@ -163,7 +180,12 @@ export async function getPaymentDetail(paymentId: string) {
       ? {
           id: payment.user.subscription.id,
           planName: payment.user.subscription.plan?.name ?? null,
-          status: payment.user.subscription.status,
+          status: deriveEffectiveSubscriptionStatus(
+            payment.user.subscription,
+            now,
+            payment.user.status
+          ),
+          rawStatus: payment.user.subscription.status,
           source: payment.user.subscription.source,
           currentPeriodEnd:
             payment.user.subscription.currentPeriodEnd?.toISOString() ?? null,

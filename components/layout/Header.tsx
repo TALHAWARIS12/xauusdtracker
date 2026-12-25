@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, CircleQuestionMark, Crown, LogOut, Menu, Sparkles, X } from "lucide-react";
 import { handleSignOut } from "@/actions/auth-actions";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 import { ONBOARDING_OPEN_EVENT } from "@/components/onboarding/OnboardingTour";
 import { clearAllSessionProgress } from "@/lib/onboarding/client";
 import {
+  hasLoggedInCookie,
+  refreshClientSubscription,
   setClientAuthHint,
   useClientSubscription,
 } from "@/hooks/useClientSubscription";
@@ -62,6 +64,16 @@ export function Header({
   const effectiveIsPro = isPro ?? clientSub.isSubscribed;
   const effectiveIsExpired = isExpired ?? clientSub.isExpired;
   const effectiveRenewPlanId = renewPlanId ?? clientSub.previousPlanId;
+
+  // Keep persistent RootLayout Header in sync across soft navigations (e.g. post-login redirect or newly approved Pro)
+  useEffect(() => {
+    if (session?.user) return;
+    if (hasLoggedInCookie() && !clientSub.authenticated) {
+      void refreshClientSubscription({ force: true });
+    } else if (clientSub.authenticated && !clientSub.isSubscribed) {
+      void refreshClientSubscription();
+    }
+  }, [pathname, session?.user, clientSub.authenticated, clientSub.isSubscribed]);
 
   const navRoutes = [
     { label: "Overview", href: "/", prefetch: true },

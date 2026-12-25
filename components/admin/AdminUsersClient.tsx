@@ -50,7 +50,7 @@ interface UserListItem {
     planId: string | null;
     planName: string | null;
     rawStatus: string;
-    effectiveStatus: "ACTIVE" | "EXPIRED" | "INACTIVE" | "CANCELED";
+    effectiveStatus: "ACTIVE" | "EXPIRED" | "INACTIVE" | "CANCELED" | "SUSPENDED";
     source: string | null;
     currentPeriodEnd: string | null;
   };
@@ -714,7 +714,18 @@ export function AdminUsersClient() {
                         {formatDateShort(u.subscription.currentPeriodEnd)}
                       </td>
                       <td className="px-4 py-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
-                        {u.lastLoginAt ? formatDateShort(u.lastLoginAt) : "Never"}
+                        {u.lastLoginAt ? (
+                          formatDateShort(u.lastLoginAt)
+                        ) : u.subscription.effectiveStatus === "ACTIVE" ? (
+                          <span
+                            className="text-gold-300"
+                            title="Pro subscription is active, but user has not signed into this account yet"
+                          >
+                            Never (not signed in)
+                          </span>
+                        ) : (
+                          "Never"
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1 flex-wrap justify-end">

@@ -1,7 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { verifyIntaSendPayment } from "@/lib/intasend";
 import { activateSuccessfulPayment } from "@/lib/payment-activation";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+  Pragma: "no-cache",
+} as const;
+
+function maskEmailHint(email?: string | null): string | null {
+  if (!email || !email.includes("@")) return null;
+  const [local, domain] = email.split("@");
+  if (!local || !domain) return null;
+  const visible = local.slice(0, Math.min(2, local.length));
+  return `${visible}***@${domain}`;
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -22,7 +39,7 @@ export async function GET(req: NextRequest) {
     if (!orderId && !invoiceId) {
       return NextResponse.json(
         { error: "Query parameter 'order_id' is required." },
-        { status: 400 }
+        { status: 400, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -58,7 +75,7 @@ export async function GET(req: NextRequest) {
     if (!transaction) {
       return NextResponse.json(
         { found: false, error: "Transaction not found." },
-        { status: 404 }
+        { status: 404, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -124,6 +141,20 @@ export async function GET(req: NextRequest) {
       sub?.status === "ACTIVE" &&
       !isSubExpired;
 
+    // Check whether the current browser session is signed into the exact account that paid
+    let session: { user?: { id?: string; email?: string | null } } | null = null;
+    try {
+      session = await auth();
+    } catch {}
+
+    const payerUserId = transaction.userId || transaction.user?.id || null;
+    const sessionUserId = session?.user?.id ?? null;
+    const sessionEmail = session?.user?.email ?? null;
+    const sessionAuthenticated = Boolean(sessionUserId);
+    const sessionMatchesPayer = Boolean(
+      sessionUserId && payerUserId && sessionUserId === payerUserId
+    );
+
     const createdAtStr = transaction.createdAt
       ? typeof transaction.createdAt.toISOString === "function"
         ? transaction.createdAt.toISOString()
@@ -136,22 +167,31 @@ export async function GET(req: NextRequest) {
         : String(transaction.confirmedAt)
       : null;
 
-    return NextResponse.json({
-      found: true,
-      orderId: transaction.id,
-      status: transaction.status,
-      provider: transaction.provider,
-      amount: transaction.amount,
-      currency: transaction.currency,
-      confirmedAt: confirmedAtStr,
-      createdAt: createdAtStr,
-      isSubscribed: Boolean(isSubscribed),
-    });
+    return NextResponse.json(
+      {
+        found: true,
+        orderId: transaction.id,
+        status: transaction.status,
+        provider: transaction.provider,
+        amount: transaction.amount,
+        currency: transaction.currency,
+        confirmedAt: confirmedAtStr,
+        createdAt: createdAtStr,
+        isSubscribed: Boolean(isSubscribed),
+        sessionAuthenticated,
+        sessionMatchesPayer,
+        sessionEmail,
+        payerEmailHint: sessionMatchesPayer
+          ? transaction.user?.email ?? null
+          : maskEmailHint(transaction.user?.email),
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error: any) {
     console.error("Payment status query error:", error);
     return NextResponse.json(
       { error: "Internal error querying payment status." },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

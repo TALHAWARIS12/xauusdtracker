@@ -6,6 +6,7 @@ import { NOINDEX_ROBOTS } from "@/lib/seo";
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export const metadata: Metadata = {
   title: "Live Gold Market Dashboard",
@@ -30,16 +31,21 @@ export default async function DashboardPage() {
   let session = null;
   try {
     session = await auth();
-  } catch {}
+  } catch (err) {
+    console.error("[dashboard] Failed to resolve auth session:", err);
+  }
 
   // Server-side database subscription check (also auto-revokes expired ACTIVE records)
-  const subInfo = await getUserSubscription(session?.user?.id);
+  const subInfo = await getUserSubscription(session?.user?.id, {
+    email: session?.user?.email,
+  });
 
   return (
     <Suspense fallback={<DashboardFallback />}>
       <DashboardClient
         initialSubscribed={subInfo.isSubscribed}
         initialExpired={subInfo.isExpired}
+        initialPlanId={subInfo.planId}
         initialPlanName={subInfo.planName}
         initialPreviousPlanId={subInfo.previousPlanId}
         initialPeriodEnd={
@@ -49,6 +55,7 @@ export default async function DashboardPage() {
         initialDaysRemaining={subInfo.daysRemaining}
         userEmail={session?.user?.email}
         userId={session?.user?.id ?? null}
+        userRole={session?.user?.role ?? null}
       />
     </Suspense>
   );

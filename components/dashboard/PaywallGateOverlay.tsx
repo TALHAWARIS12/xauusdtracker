@@ -11,6 +11,7 @@ interface PaywallGateOverlayProps {
   className?: string;
   compact?: boolean;
   isExpired?: boolean;
+  isAuthenticated?: boolean;
 }
 
 export function PaywallGateOverlay({
@@ -21,6 +22,7 @@ export function PaywallGateOverlay({
   className = "",
   compact = false,
   isExpired = false,
+  isAuthenticated = true,
 }: PaywallGateOverlayProps) {
   return (
     <div
@@ -62,7 +64,7 @@ export function PaywallGateOverlay({
           </p>
         </div>
 
-        <div className="pt-2">
+        <div className="pt-2 space-y-2.5">
           <Link
             href={pricingHref}
             className="btn-primary w-full py-2.5 text-sm font-semibold shadow-gold"
@@ -71,7 +73,15 @@ export function PaywallGateOverlay({
             <span>{buttonText}</span>
             <ArrowRight className="h-4 w-4" />
           </Link>
-          <p className="mt-2 text-[11px] text-slate-400">
+          {!isAuthenticated && !isExpired && (
+            <Link
+              href="/login?callbackUrl=/dashboard"
+              className="btn-secondary w-full py-2 text-xs font-semibold border-gold-300/30 text-gold-200 hover:text-white"
+            >
+              Already have Pro? Sign in to unlock
+            </Link>
+          )}
+          <p className="text-[11px] text-slate-400">
             M-Pesa Paybill (985050) &amp; Crypto accepted · Cancel anytime
           </p>
         </div>

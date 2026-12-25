@@ -36,7 +36,9 @@ export async function GET(req: NextRequest) {
     }
 
     const session = await auth();
-    const subInfo = await getUserSubscription(session?.user?.id);
+    const subInfo = await getUserSubscription(session?.user?.id, {
+      email: session?.user?.email,
+    });
     const isSubscribed = subInfo.isSubscribed;
 
     let evaluation: ReturnType<typeof evaluateTradeSetup>;

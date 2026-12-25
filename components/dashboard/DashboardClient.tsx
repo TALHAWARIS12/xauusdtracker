@@ -11,14 +11,20 @@ import {
   CreditCard,
   Crown,
   Lock,
+  LogIn,
+  RefreshCw,
   Sparkles,
   Shield,
 } from "lucide-react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMarketData } from "@/hooks/useMarketData";
 import {
+  getClientSubscriptionSnapshot,
+  hasLoggedInCookie,
   hydrateClientSubscription,
   refreshClientSubscription,
+  shouldVerifySessionOnClient,
+  subscribeClientSubscription,
 } from "@/hooks/useClientSubscription";
 import { deriveTerminalModel } from "@/lib/market/terminal-model";
 import { evaluateTradeSetup } from "@/lib/market/setup-engine";
@@ -48,6 +54,7 @@ const TradingChart = dynamic(() => import("@/components/dashboard/TradingChart")
 interface DashboardClientProps {
   initialSubscribed: boolean;
   initialExpired?: boolean;
+  initialPlanId?: string | null;
   initialPlanName?: string | null;
   initialPreviousPlanId?: string | null;
   initialPeriodEnd?: string | null;
@@ -55,6 +62,7 @@ interface DashboardClientProps {
   initialDaysRemaining?: number | null;
   userEmail?: string | null;
   userId?: string | null;
+  userRole?: "USER" | "ADMIN" | null;
 }
 
 type TimeframeOption = "1M" | "5M" | "15M";
@@ -82,6 +90,7 @@ function formatShortDate(iso?: string | null): string | null {
 export function DashboardClient({
   initialSubscribed,
   initialExpired = false,
+  initialPlanId = null,
   initialPlanName = null,
   initialPreviousPlanId = null,
   initialPeriodEnd = null,
@@ -89,11 +98,17 @@ export function DashboardClient({
   initialDaysRemaining = null,
   userEmail,
   userId = null,
+  userRole = null,
 }: DashboardClientProps) {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const paymentParam = searchParams.get("payment");
 
-  // Subscription state initialized strictly from database and kept fresh in real time
+  // Auth & subscription state initialized strictly from database and kept fresh in real time
+  const [currentUserId, setCurrentUserId] = useState<string | null>(userId);
+  const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(
+    userEmail ?? null
+  );
   const [isSubscribed, setIsSubscribed] = useState<boolean>(initialSubscribed);
   const [isExpired, setIsExpired] = useState<boolean>(initialExpired);
   const [planName, setPlanName] = useState<string | null>(initialPlanName);
@@ -105,6 +120,11 @@ export function DashboardClient({
   const [daysRemaining, setDaysRemaining] = useState<number | null>(
     initialDaysRemaining
   );
+  const [isSyncingAccess, setIsSyncingAccess] = useState<boolean>(false);
+  const [syncNotice, setSyncNotice] = useState<{
+    tone: "info" | "success";
+    text: string;
+  } | null>(null);
 
   const [showSuccessModal, setShowSuccessModal] = useState<boolean>(false);
   const [showExpiredModal, setShowExpiredModal] = useState<boolean>(false);
@@ -119,20 +139,17 @@ export function DashboardClient({
   const isSubscribedRef = useRef<boolean>(isSubscribed);
   isSubscribedRef.current = isSubscribed;
 
-  // Seed shared client subscription store from Server Component props (0 extra API calls)
+  // Keep local state synchronized whenever Server Component props update (e.g. router.refresh())
   useEffect(() => {
-    hydrateClientSubscription({
-      authenticated: Boolean(userId),
-      userId,
-      email: userEmail ?? null,
-      isSubscribed: initialSubscribed,
-      isExpired: initialExpired,
-      planName: initialPlanName,
-      previousPlanId: initialPreviousPlanId,
-      currentPeriodEnd: initialPeriodEnd,
-      daysExpired: initialDaysExpired,
-      daysRemaining: initialDaysRemaining,
-    });
+    setCurrentUserId(userId ?? null);
+    setCurrentUserEmail(userEmail ?? null);
+    setIsSubscribed(initialSubscribed);
+    setIsExpired(initialExpired);
+    setPlanName(initialPlanName);
+    setPreviousPlanId(initialPreviousPlanId);
+    setPeriodEndIso(initialPeriodEnd);
+    setDaysExpired(initialDaysExpired);
+    setDaysRemaining(initialDaysRemaining);
   }, [
     userId,
     userEmail,
@@ -145,24 +162,77 @@ export function DashboardClient({
     initialDaysRemaining,
   ]);
 
-  // Sync live subscription status via shared deduplicated store (>=60s cooldown + visibility check)
+  // Seed shared client subscription store from Server Component props (0 extra API calls)
+  useEffect(() => {
+    hydrateClientSubscription({
+      authenticated: Boolean(userId || userEmail),
+      userId: userId ?? null,
+      email: userEmail ?? null,
+      role: userRole ?? (userId ? "USER" : null),
+      isSubscribed: initialSubscribed,
+      isExpired: initialExpired,
+      status: initialSubscribed ? "ACTIVE" : initialExpired ? "EXPIRED" : "INACTIVE",
+      planId: initialPlanId,
+      planName: initialPlanName,
+      previousPlanId: initialPreviousPlanId,
+      currentPeriodEnd: initialPeriodEnd,
+      daysExpired: initialDaysExpired,
+      daysRemaining: initialDaysRemaining,
+    });
+  }, [
+    userId,
+    userEmail,
+    userRole,
+    initialSubscribed,
+    initialExpired,
+    initialPlanId,
+    initialPlanName,
+    initialPreviousPlanId,
+    initialPeriodEnd,
+    initialDaysExpired,
+    initialDaysRemaining,
+  ]);
+
+  // Stay in lockstep with the shared client subscription store across all components
+  useEffect(() => {
+    return subscribeClientSubscription(() => {
+      const snap = getClientSubscriptionSnapshot();
+      if (!snap.loaded) return;
+      const wasSubscribed = isSubscribedRef.current;
+      setCurrentUserId(snap.authenticated ? snap.userId : null);
+      setCurrentUserEmail(snap.authenticated ? snap.email : null);
+      setIsSubscribed(Boolean(snap.authenticated && snap.isSubscribed));
+      setIsExpired(Boolean(snap.authenticated && snap.isExpired));
+      setPlanName(snap.planName ?? null);
+      setPreviousPlanId(snap.previousPlanId ?? null);
+      setPeriodEndIso(snap.currentPeriodEnd ?? null);
+      setDaysExpired(snap.daysExpired ?? null);
+      setDaysRemaining(snap.daysRemaining ?? null);
+
+      if (wasSubscribed && !snap.isSubscribed && snap.isExpired) {
+        setShowExpiredModal(true);
+      }
+    });
+  }, []);
+
+  // Sync live subscription status via shared deduplicated store (visibility-aware)
   const refreshSubscriptionStatus = useCallback(
     async (force = false) => {
-      if (!userId) return;
       if (
         !force &&
         typeof document !== "undefined" &&
         document.visibilityState !== "visible"
       ) {
-        return;
+        return null;
       }
 
       const data = await refreshClientSubscription({ force });
-      if (!data.authenticated) return;
-
       const wasSubscribed = isSubscribedRef.current;
-      setIsSubscribed(Boolean(data.isSubscribed));
-      setIsExpired(Boolean(data.isExpired));
+
+      setCurrentUserId(data.authenticated ? data.userId : null);
+      setCurrentUserEmail(data.authenticated ? data.email : null);
+      setIsSubscribed(Boolean(data.authenticated && data.isSubscribed));
+      setIsExpired(Boolean(data.authenticated && data.isExpired));
       setPlanName(data.planName ?? null);
       setPreviousPlanId(data.previousPlanId ?? null);
       setPeriodEndIso(data.currentPeriodEnd ?? null);
@@ -172,15 +242,57 @@ export function DashboardClient({
       if (wasSubscribed && !data.isSubscribed && data.isExpired) {
         setShowExpiredModal(true);
       }
+
+      return data;
     },
-    [userId]
+    []
   );
+
+  // If SSR rendered unauthenticated but browser holds a live session cookie, verify immediately once
+  useEffect(() => {
+    if (!userId && (hasLoggedInCookie() || shouldVerifySessionOnClient())) {
+      void refreshSubscriptionStatus(true);
+    }
+  }, [userId, refreshSubscriptionStatus]);
+
+  // One-click live database re-check for signed-in users waiting on activation
+  const handleSyncAccess = async () => {
+    setIsSyncingAccess(true);
+    setSyncNotice(null);
+    try {
+      const data = await refreshSubscriptionStatus(true);
+      router.refresh();
+      if (data?.authenticated && data.isSubscribed) {
+        setSyncNotice({
+          tone: "success",
+          text: `Pro clearance verified for ${data.email || "your account"}. All features are unlocked.`,
+        });
+      } else if (data?.authenticated && data.isExpired) {
+        setSyncNotice({
+          tone: "info",
+          text: `Subscription for ${data.email || "this account"} has expired. Please renew to restore Pro access.`,
+        });
+      } else if (data?.authenticated) {
+        setSyncNotice({
+          tone: "info",
+          text: `No active Pro subscription found on ${data.email || "this account"}. If you paid under a different email, sign out and sign in with that email.`,
+        });
+      } else {
+        setSyncNotice({
+          tone: "info",
+          text: "You are not currently signed in. Please sign in with your Pro account email.",
+        });
+      }
+    } finally {
+      setIsSyncingAccess(false);
+    }
+  };
 
   // Show expired modal once per browser session when landing on dashboard with an expired subscription
   useEffect(() => {
     if (!isSubscribed && isExpired && paymentParam !== "success") {
       try {
-        const dismissedKey = `${EXPIRED_MODAL_DISMISS_KEY}:${userId || "anon"}:${periodEndIso || ""}`;
+        const dismissedKey = `${EXPIRED_MODAL_DISMISS_KEY}:${currentUserId || "anon"}:${periodEndIso || ""}`;
         const alreadyDismissed =
           typeof window !== "undefined" &&
           window.sessionStorage.getItem(dismissedKey) === "1";
@@ -191,34 +303,40 @@ export function DashboardClient({
         setShowExpiredModal(true);
       }
     }
-  }, [isSubscribed, isExpired, paymentParam, userId, periodEndIso]);
+  }, [isSubscribed, isExpired, paymentParam, currentUserId, periodEndIso]);
 
   const handleDismissExpiredModal = () => {
     setShowExpiredModal(false);
     try {
-      const dismissedKey = `${EXPIRED_MODAL_DISMISS_KEY}:${userId || "anon"}:${periodEndIso || ""}`;
+      const dismissedKey = `${EXPIRED_MODAL_DISMISS_KEY}:${currentUserId || "anon"}:${periodEndIso || ""}`;
       if (typeof window !== "undefined") {
         window.sessionStorage.setItem(dismissedKey, "1");
       }
     } catch {}
   };
 
-  // Re-verify subscription when tab regains focus (>=60s cooldown), every 5 minutes while visible, and right at expiry timestamp
+  // Re-verify subscription when tab regains focus, periodically while visible, and right at expiry timestamp
   useEffect(() => {
-    if (!userId) return;
+    if (!currentUserId) return;
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         void refreshSubscriptionStatus(false);
       }
     };
+    const handleFocus = () => {
+      if (!isSubscribedRef.current) {
+        void refreshSubscriptionStatus(false);
+      }
+    };
     document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", handleFocus);
 
     const pollInterval = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void refreshSubscriptionStatus(false);
       }
-    }, 5 * 60 * 1000);
+    }, isSubscribed ? 5 * 60 * 1000 : 60 * 1000);
 
     let expiryTimeout: number | undefined;
     if (isSubscribed && periodEndIso) {
@@ -233,10 +351,11 @@ export function DashboardClient({
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", handleFocus);
       window.clearInterval(pollInterval);
       if (expiryTimeout) window.clearTimeout(expiryTimeout);
     };
-  }, [userId, isSubscribed, periodEndIso, refreshSubscriptionStatus]);
+  }, [currentUserId, isSubscribed, periodEndIso, refreshSubscriptionStatus]);
 
   // Clean up any stale test cookies/storage and handle payment success redirect modal
   useEffect(() => {
@@ -247,15 +366,17 @@ export function DashboardClient({
     }
 
     if (paymentParam === "success") {
-      // STRICT GATE: Never show Payment Confirmed modal unless user holds active database subscription
-      if (isSubscribed) {
-        setShowSuccessModal(true);
-      }
-      if (typeof window !== "undefined") {
-        window.history.replaceState({}, "", "/dashboard");
-      }
+      void (async () => {
+        const fresh = isSubscribed ? null : await refreshSubscriptionStatus(true);
+        if (isSubscribed || fresh?.isSubscribed) {
+          setShowSuccessModal(true);
+        }
+        if (typeof window !== "undefined") {
+          window.history.replaceState({}, "", "/dashboard");
+        }
+      })();
     }
-  }, [paymentParam, isSubscribed]);
+  }, [paymentParam, isSubscribed, refreshSubscriptionStatus]);
 
   // Active candles for selected timeframe (150 candles loaded directly per timeframe)
   const activeCandles = market.candles;
@@ -370,72 +491,141 @@ export function DashboardClient({
           </div>
         </div>
       ) : (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-                isSubscribed
-                  ? "bg-gradient-to-r from-gold-300/20 to-gold-500/10 text-gold-200 border border-gold-300/30"
-                  : "bg-bear-400/10 text-bear-300 border border-bear-400/30"
-              }`}
-            >
-              {isSubscribed ? (
-                <Crown className="h-3.5 w-3.5 text-gold-300" />
-              ) : (
-                <Lock className="h-3.5 w-3.5 text-bear-300" />
-              )}
-              {isSubscribed
-                ? "PRO ACTIVE (ALL FEATURES UNLOCKED)"
-                : "FREEMIUM PREVIEW (GATED VIEW)"}
-            </span>
-            {isSubscribed && daysRemaining !== null && daysRemaining <= 3 ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-gold-300 font-medium">
-                <Clock className="h-3.5 w-3.5" />
-                Expires in {daysRemaining} day{daysRemaining === 1 ? "" : "s"}
-                {expiredDateLabel ? ` (${expiredDateLabel})` : ""} — renew early to avoid interruption.
-              </span>
-            ) : (
-              <span className="text-xs text-slate-400 hidden md:inline">
+        <div className="space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                  isSubscribed
+                    ? "bg-gradient-to-r from-gold-300/20 to-gold-500/10 text-gold-200 border border-gold-300/30"
+                    : "bg-bear-400/10 text-bear-300 border border-bear-400/30"
+                }`}
+              >
+                {isSubscribed ? (
+                  <Crown className="h-3.5 w-3.5 text-gold-300" />
+                ) : (
+                  <Lock className="h-3.5 w-3.5 text-bear-300" />
+                )}
                 {isSubscribed
-                  ? "Viewing unthrottled real-time order books, signals & depth charts."
-                  : "Detailed order book depth, liquidation pools and signals are locked. Subscribe to unlock full clearance."}
+                  ? "PRO ACTIVE (ALL FEATURES UNLOCKED)"
+                  : !currentUserId
+                  ? "FREEMIUM PREVIEW · NOT SIGNED IN"
+                  : "FREEMIUM PREVIEW (GATED VIEW)"}
               </span>
+              {isSubscribed && daysRemaining !== null && daysRemaining <= 3 ? (
+                <span className="inline-flex items-center gap-1.5 text-xs text-gold-300 font-medium">
+                  <Clock className="h-3.5 w-3.5" />
+                  Expires in {daysRemaining} day{daysRemaining === 1 ? "" : "s"}
+                  {expiredDateLabel ? ` (${expiredDateLabel})` : ""} — renew early to avoid interruption.
+                </span>
+              ) : isSubscribed ? (
+                <span className="text-xs text-slate-400 hidden md:inline">
+                  Viewing unthrottled real-time order books, signals &amp; depth charts
+                  {currentUserEmail ? ` · ${currentUserEmail}` : ""}.
+                </span>
+              ) : !currentUserId ? (
+                <span className="text-xs text-slate-300">
+                  Already have a Pro subscription? Sign in with your account email to unlock full access immediately.
+                </span>
+              ) : (
+                <span className="text-xs text-slate-400">
+                  Signed in as <strong className="text-slate-200">{currentUserEmail}</strong> · Order book depth, liquidity pools &amp; signals require Pro clearance.
+                </span>
+              )}
+            </div>
+
+            {/* Action buttons */}
+            {isSubscribed ? (
+              <div className="flex items-center gap-2 self-start sm:self-auto">
+                {daysRemaining !== null && daysRemaining <= 3 && (
+                  <Link
+                    href={renewHref}
+                    className="btn-primary text-xs py-1.5 px-3 shadow-gold flex items-center gap-1.5"
+                    id="dashboard-renew-early-btn"
+                  >
+                    <CreditCard className="h-3.5 w-3.5" />
+                    <span>Renew Early</span>
+                  </Link>
+                )}
+                <Link
+                  href="/account"
+                  className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5"
+                  title="Manage your subscription and billing details"
+                  id="manage-sub-btn"
+                >
+                  <Shield className="h-3.5 w-3.5 text-gold-300" />
+                  <span>Manage Clearance</span>
+                </Link>
+              </div>
+            ) : !currentUserId ? (
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <Link
+                  href="/login?callbackUrl=/dashboard"
+                  className="btn-secondary text-xs py-1.5 px-3.5 border-gold-300/40 text-gold-200 hover:text-white flex items-center gap-1.5"
+                  id="dashboard-signin-pro-btn"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span>Sign In (Pro)</span>
+                </Link>
+                <Link
+                  href="/pricing"
+                  className="btn-primary text-xs py-1.5 px-3.5 shadow-gold flex items-center gap-1.5"
+                  title="Unlock unthrottled market intelligence and signals"
+                  id="dashboard-unlock-pro-btn"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Unlock Pro Clearance</span>
+                </Link>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={handleSyncAccess}
+                  disabled={isSyncingAccess}
+                  className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  title="Re-check your live Pro subscription status from the database"
+                  id="dashboard-sync-access-btn"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 text-gold-300 ${
+                      isSyncingAccess ? "animate-spin" : ""
+                    }`}
+                  />
+                  <span>{isSyncingAccess ? "Checking..." : "Sync Pro Access"}</span>
+                </button>
+                <Link
+                  href="/pricing"
+                  className="btn-primary text-xs py-1.5 px-3.5 shadow-gold flex items-center gap-1.5"
+                  title="Unlock unthrottled market intelligence and signals"
+                  id="dashboard-unlock-pro-btn"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Unlock Pro Clearance</span>
+                </Link>
+              </div>
             )}
           </div>
 
-          {/* Action button */}
-          {isSubscribed ? (
-            <div className="flex items-center gap-2 self-start sm:self-auto">
-              {daysRemaining !== null && daysRemaining <= 3 && (
-                <Link
-                  href={renewHref}
-                  className="btn-primary text-xs py-1.5 px-3 shadow-gold flex items-center gap-1.5"
-                  id="dashboard-renew-early-btn"
-                >
-                  <CreditCard className="h-3.5 w-3.5" />
-                  <span>Renew Early</span>
-                </Link>
-              )}
-              <Link
-                href="/account"
-                className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5"
-                title="Manage your subscription and billing details"
-                id="manage-sub-btn"
-              >
-                <Shield className="h-3.5 w-3.5 text-gold-300" />
-                <span>Manage Clearance</span>
-              </Link>
-            </div>
-          ) : (
-            <Link
-              href="/pricing"
-              className="btn-primary text-xs py-1.5 px-3.5 self-start sm:self-auto shadow-gold flex items-center gap-1.5"
-              title="Unlock unthrottled market intelligence and signals"
-              id="dashboard-unlock-pro-btn"
+          {syncNotice && (
+            <div
+              role="status"
+              className={`rounded-xl border px-4 py-2.5 text-xs flex items-center justify-between gap-3 ${
+                syncNotice.tone === "success"
+                  ? "border-bull-400/35 bg-bull-500/10 text-bull-200"
+                  : "border-gold-400/35 bg-gold-500/10 text-gold-100"
+              }`}
+              id="dashboard-sync-notice"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Unlock Pro Clearance</span>
-            </Link>
+              <span>{syncNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setSyncNotice(null)}
+                className="text-[11px] opacity-75 hover:opacity-100 cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -544,6 +734,7 @@ export function DashboardClient({
             rows={model.depth}
             currentPrice={market.currentPrice}
             isSubscribed={isSubscribed}
+            isAuthenticated={Boolean(currentUserId)}
             isExpired={isExpired}
             expiredDateLabel={expiredDateLabel}
             renewHref={renewHref}
@@ -556,6 +747,7 @@ export function DashboardClient({
       <TradeSetupCard
         evaluation={setupEvaluation}
         isSubscribed={isSubscribed}
+        isAuthenticated={Boolean(currentUserId)}
         isExpired={isExpired}
         expiredDateLabel={expiredDateLabel}
         renewHref={renewHref}
@@ -591,7 +783,7 @@ export function DashboardClient({
 
       {/* Interactive Dashboard Onboarding Tour */}
       <OnboardingTour
-        userId={userId}
+        userId={currentUserId}
         ready={model.ready}
         blocked={showSuccessModal || showExpiredModal}
         isSubscribed={isSubscribed}

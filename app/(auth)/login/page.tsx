@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Lock, Mail, ArrowRight, AlertCircle, CheckCircle2, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { loginUser, LoginState } from "@/actions/auth-actions";
 import { BrandLogo } from "@/components/layout/BrandLogo";
+import { clearClientSubscriptionCache } from "@/hooks/useClientSubscription";
 
 function LoginForm() {
   const searchParams = useSearchParams();
@@ -75,7 +76,11 @@ function LoginForm() {
         )}
 
         {/* Form */}
-        <form action={formAction} className="space-y-4">
+        <form
+          action={formAction}
+          onSubmit={() => clearClientSubscriptionCache()}
+          className="space-y-4"
+        >
           <input type="hidden" name="callbackUrl" value={callbackUrl} />
           <div>
             <label

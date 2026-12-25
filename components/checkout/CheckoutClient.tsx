@@ -411,6 +411,18 @@ export function CheckoutClient({
                   : "border-white/15 bg-ink-850 focus:border-gold-400"
               }`}
             />
+            {!userEmail && (
+              <p className="text-[11px] text-gold-200/90 leading-relaxed">
+                Enter the <strong>exact email</strong> you use to sign in (or{" "}
+                <Link
+                  href={`/login?callbackUrl=${encodeURIComponent(`/checkout?plan=${plan.id}`)}`}
+                  className="underline font-semibold text-gold-300 hover:text-white"
+                >
+                  sign in first
+                </Link>
+                ) so Pro access unlocks automatically on your account.
+              </p>
+            )}
           </div>
 
           {/* 3. BOTH PAYMENT OPTIONS VISIBLE SIDE-BY-SIDE AT THE SAME TIME */}

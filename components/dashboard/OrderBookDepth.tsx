@@ -10,6 +10,7 @@ interface OrderBookDepthProps {
   rows: DepthRow[];
   currentPrice: number;
   isSubscribed: boolean;
+  isAuthenticated?: boolean;
   isExpired?: boolean;
   expiredDateLabel?: string | null;
   renewHref?: string;
@@ -20,6 +21,7 @@ export function OrderBookDepth({
   rows,
   currentPrice,
   isSubscribed,
+  isAuthenticated = true,
   isExpired = false,
   expiredDateLabel = null,
   renewHref = "/pricing",
@@ -199,6 +201,7 @@ export function OrderBookDepth({
       {viewTab === "clusters" && !isSubscribed && (
         <PaywallGateOverlay
           isExpired={isExpired}
+          isAuthenticated={isAuthenticated}
           heading={
             isExpired
               ? "Subscription Expired — Renew to Restore Clusters"

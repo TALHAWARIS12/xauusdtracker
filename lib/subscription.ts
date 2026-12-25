@@ -60,9 +60,88 @@ function resolveEffectivePeriodEnd(sub: {
  * AND that the user account itself is ACTIVE (not suspended).
  * Automatically revokes overdue ACTIVE subscriptions in PostgreSQL when detected.
  */
-export async function getSubscriptionStatus(userId?: string | null): Promise<boolean> {
-  const info = await getUserSubscription(userId);
+export async function getSubscriptionStatus(
+  userId?: string | null,
+  userEmail?: string | null
+): Promise<boolean> {
+  const info = await getUserSubscription(userId, { email: userEmail });
   return info.isSubscribed;
+}
+
+export interface GetUserSubscriptionOptions {
+  email?: string | null;
+  throwOnDbError?: boolean;
+}
+
+async function querySubscriptionRow(userId?: string | null, email?: string | null) {
+  const selectFields = {
+    userId: true,
+    planId: true,
+    status: true,
+    currentPeriodEnd: true,
+    updatedAt: true,
+    plan: {
+      select: {
+        name: true,
+        billingInterval: true,
+      },
+    },
+    user: {
+      select: {
+        status: true,
+      },
+    },
+  } as const;
+
+  if (userId) {
+    const byId = await prisma.subscription.findUnique({
+      where: { userId },
+      select: selectFields,
+    });
+    if (byId) {
+      return { resolvedUserId: byId.userId ?? userId, subscription: byId };
+    }
+  }
+
+  // Resilient email fallback when a session holds a valid email whose subscription
+  // could not be resolved by userId alone.
+  const normalizedEmail = email?.trim().toLowerCase();
+  if (normalizedEmail && typeof prisma.user?.findUnique === "function") {
+    const userByEmail = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+      select: {
+        id: true,
+        status: true,
+        subscription: {
+          select: {
+            userId: true,
+            planId: true,
+            status: true,
+            currentPeriodEnd: true,
+            updatedAt: true,
+            plan: {
+              select: {
+                name: true,
+                billingInterval: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (userByEmail?.subscription) {
+      return {
+        resolvedUserId: userByEmail.id,
+        subscription: {
+          ...userByEmail.subscription,
+          user: { status: userByEmail.status },
+        },
+      };
+    }
+  }
+
+  return { resolvedUserId: userId ?? null, subscription: null };
 }
 
 /**
@@ -72,33 +151,32 @@ export async function getSubscriptionStatus(userId?: string | null): Promise<boo
  * (preserving `currentPeriodEnd` so renewal prompts and audit history remain accurate).
  */
 export async function getUserSubscription(
-  userId?: string | null
+  userId?: string | null,
+  options?: GetUserSubscriptionOptions
 ): Promise<SubscriptionInfo> {
-  if (!userId) {
+  if (!userId && !options?.email) {
     return { ...INACTIVE_SUBSCRIPTION };
   }
 
+  let queryResult: Awaited<ReturnType<typeof querySubscriptionRow>>;
   try {
-    const subscription = await prisma.subscription.findUnique({
-      where: { userId },
-      select: {
-        planId: true,
-        status: true,
-        currentPeriodEnd: true,
-        updatedAt: true,
-        plan: {
-          select: {
-            name: true,
-            billingInterval: true,
-          },
-        },
-        user: {
-          select: {
-            status: true,
-          },
-        },
-      },
-    });
+    queryResult = await querySubscriptionRow(userId, options?.email);
+  } catch (firstErr) {
+    // Retry once after a brief delay to absorb transient serverless Postgres cold starts
+    await new Promise((r) => setTimeout(r, 200));
+    try {
+      queryResult = await querySubscriptionRow(userId, options?.email);
+    } catch (retryErr) {
+      console.error("Error fetching user subscription details:", retryErr ?? firstErr);
+      if (options?.throwOnDbError) {
+        throw retryErr ?? firstErr;
+      }
+      return { ...INACTIVE_SUBSCRIPTION };
+    }
+  }
+
+  try {
+    const { resolvedUserId, subscription } = queryResult;
 
     if (!subscription) {
       return { ...INACTIVE_SUBSCRIPTION };
@@ -127,12 +205,12 @@ export async function getUserSubscription(
 
     // AUTOMATIC REVOCATION: Immediately revoke overdue ACTIVE subscriptions in PostgreSQL.
     // Conditional WHERE clause guarantees race-safety if a renewal payment concurrently extends expiry.
-    if (subscription.status === "ACTIVE" && hasExpired) {
+    if (subscription.status === "ACTIVE" && hasExpired && resolvedUserId) {
       if (typeof prisma.subscription?.updateMany === "function") {
         await prisma.subscription
           .updateMany({
             where: {
-              userId,
+              userId: resolvedUserId,
               status: "ACTIVE",
               ...(subscription.currentPeriodEnd
                 ? { currentPeriodEnd: { lte: now } }
@@ -147,7 +225,7 @@ export async function getUserSubscription(
           })
           .catch((err) => {
             console.error(
-              `[subscription] Auto-revocation write failed for userId=${userId}:`,
+              `[subscription] Auto-revocation write failed for userId=${resolvedUserId}:`,
               err
             );
           });

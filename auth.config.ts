@@ -40,11 +40,14 @@ export const authConfig: NextAuthConfig = {
     async jwt({ token, user }) {
       if (user) {
         token.id = user.id;
+        token.email = user.email ?? token.email;
         token.role = user.role ?? "USER";
         token.status = user.status ?? "ACTIVE";
         token.tokenVersion = user.tokenVersion ?? 0;
         token.lastVerifiedAt = Date.now();
         token.revoked = false;
+      } else if (!token.id && typeof token.sub === "string") {
+        token.id = token.sub;
       }
       return token;
     },
@@ -58,7 +61,14 @@ export const authConfig: NextAuthConfig = {
         };
       }
       if (session.user && token) {
-        session.user.id = token.id as string;
+        const resolvedId =
+          (typeof token.id === "string" && token.id) ||
+          (typeof token.sub === "string" && token.sub) ||
+          "";
+        session.user.id = resolvedId;
+        if (typeof token.email === "string" && token.email) {
+          session.user.email = token.email;
+        }
         session.user.role = (token.role as "USER" | "ADMIN") ?? "USER";
         session.user.status = (token.status as "ACTIVE" | "SUSPENDED") ?? "ACTIVE";
         session.user.tokenVersion =

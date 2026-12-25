@@ -320,5 +320,25 @@ export async function changePassword(
     },
   });
 
+  // Immediately re-issue a fresh JWT with the updated tokenVersion for THIS browser
+  // so changing their own password revokes other devices without silently dropping
+  // their active session back to Freemium 5 minutes later.
+  try {
+    await signIn("credentials", {
+      email: user.email,
+      password: newPassword,
+      redirect: false,
+    });
+    const cookieStore = await cookies();
+    cookieStore.set("xauusd_logged_in", "1", {
+      path: "/",
+      maxAge: 30 * 24 * 60 * 60,
+      sameSite: "lax",
+      httpOnly: false,
+    });
+  } catch (reauthErr) {
+    console.warn("[auth] Failed to rotate session after password change:", reauthErr);
+  }
+
   return { success: true };
 }

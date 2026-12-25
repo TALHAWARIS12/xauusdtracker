@@ -30,15 +30,30 @@ export interface ListUsersParams {
   sortDir?: "asc" | "desc";
 }
 
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
 export function deriveEffectiveSubscriptionStatus(
-  sub?: { status: string; currentPeriodEnd: Date | null } | null,
-  now = new Date()
-): "ACTIVE" | "EXPIRED" | "INACTIVE" | "CANCELED" {
+  sub?: {
+    status: string;
+    currentPeriodEnd: Date | null;
+    updatedAt?: Date | null;
+  } | null,
+  now = new Date(),
+  userStatus?: string | null
+): "ACTIVE" | "EXPIRED" | "INACTIVE" | "CANCELED" | "SUSPENDED" {
   if (!sub) return "INACTIVE";
+  if (userStatus && userStatus !== "ACTIVE") return "SUSPENDED";
   if (sub.status === "CANCELED") return "CANCELED";
+
+  const effectivePeriodEnd =
+    sub.currentPeriodEnd ??
+    (sub.status === "ACTIVE" && sub.updatedAt
+      ? new Date(sub.updatedAt.getTime() + THIRTY_DAYS_MS)
+      : null);
+
   if (
-    sub.currentPeriodEnd &&
-    sub.currentPeriodEnd.getTime() <= now.getTime() &&
+    effectivePeriodEnd &&
+    effectivePeriodEnd.getTime() <= now.getTime() &&
     (sub.status === "ACTIVE" || sub.status === "INACTIVE")
   ) {
     return "EXPIRED";
@@ -198,7 +213,8 @@ export async function listUsers(params: ListUsersParams) {
       });
       const effectiveSubStatus = deriveEffectiveSubscriptionStatus(
         u.subscription,
-        now
+        now,
+        u.status
       );
       const latestPayment = u.payments[0] ?? null;
 
@@ -329,7 +345,8 @@ export async function getUserDetail(userId: string) {
           rawStatus: user.subscription.status,
           effectiveStatus: deriveEffectiveSubscriptionStatus(
             user.subscription,
-            now
+            now,
+            user.status
           ),
           source: user.subscription.source,
           currentPeriodEnd:

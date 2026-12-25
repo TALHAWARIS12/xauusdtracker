@@ -137,11 +137,13 @@ export async function POST(req: NextRequest) {
               userId: transaction.userId,
               planId: activePlanId,
               status: "ACTIVE",
+              source: "NOWPAYMENTS",
               currentPeriodEnd,
             },
             update: {
               planId: activePlanId,
               status: "ACTIVE",
+              source: "NOWPAYMENTS",
               currentPeriodEnd,
             },
           }),
@@ -163,10 +165,12 @@ export async function POST(req: NextRequest) {
           create: {
             userId: transaction.userId,
             status: "ACTIVE",
+            source: "NOWPAYMENTS",
             currentPeriodEnd,
           },
           update: {
             status: "ACTIVE",
+            source: "NOWPAYMENTS",
             currentPeriodEnd,
           },
         });
