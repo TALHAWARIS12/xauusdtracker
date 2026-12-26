@@ -31,6 +31,7 @@ enum SubscriptionSource {
   INTASEND
   PAYSTACK
   REFERRAL
+  GOOGLE_PLAY
 }
 
 enum PaymentStatus {
@@ -128,6 +129,8 @@ model Subscription {
   plan                 Plan?              @relation(fields: [planId], references: [id])
   stripeCustomerId     String?            @unique
   stripeSubscriptionId String?            @unique
+  /// Google Play purchase token (subscriptions bought in the Android app)
+  googlePurchaseToken  String?            @unique
   status               SubStatus          @default(INACTIVE)
   source               SubscriptionSource @default(STRIPE)
   currentPeriodEnd     DateTime?
