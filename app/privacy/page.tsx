@@ -66,6 +66,11 @@ export default function PrivacyPage() {
             <li>Account identifier: Email address provided upon registration.</li>
             <li>Security passkey: Irreversible bcrypt-hashed password (salt rounds 10). Plaintext passwords are never logged or stored.</li>
             <li>Subscription metadata: Payment gateway references (M-Pesa Paybill confirmation references and NOWPayments invoice identifiers), plan tier, start and expiry dates, and confirmation status.</li>
+            <li>Google Play purchases: When you subscribe in the Android app, Google Play gives us a purchase confirmation (order ID, product, status and period). We do not receive your card or bank details.</li>
+            <li>Community posts: If you post on the Trader Profit wall, the name and profit amount you enter are shown publicly to other users.</li>
+            <li>Referral data: Your referral code and the referrals made with it.</li>
+            <li>Usage data: The page or screen visited, a hashed (not readable) IP address, browser or device type and referrer, used only for aggregate site statistics.</li>
+            <li>On your device: The Android app stores your sign-in session and a few preferences on your device so that you stay signed in.</li>
           </ul>
         </section>
 
@@ -76,6 +81,13 @@ export default function PrivacyPage() {
           </h2>
           <p>
             Cryptocurrency payments are processed through NOWPayments, and M-Pesa Paybill payments are verified using your submitted transaction reference. {COMPANY_INFO.legalName} never receives, stores, or processes private wallet keys, seed phrases, M-Pesa PINs, or raw credit card numbers on our infrastructure.
+          </p>
+        </section>
+
+        <section className="space-y-2">
+          <h2 className="text-white font-bold text-sm">SHARING &amp; SECURITY</h2>
+          <p>
+            We do not sell your personal data. We share it only with the service providers needed to run the service: our hosting and database providers, and payment providers (Google Play, M-Pesa Paybill and NOWPayments) for the payments you choose to make. Data is sent over encrypted connections (HTTPS).
           </p>
         </section>
 
@@ -99,6 +111,13 @@ export default function PrivacyPage() {
               {COMPANY_INFO.supportEmail}
             </a>{" "}
             or by mail at {COMPANY_INFO.address.full}.
+          </p>
+          <p>
+            You can delete your account yourself in the Android app (Account &gt; Delete account) or by following the instructions at{" "}
+            <Link href="/delete-account" className="text-terminal-gold underline font-mono">
+              {COMPANY_INFO.websiteHost}/delete-account
+            </Link>
+            .
           </p>
         </section>
 

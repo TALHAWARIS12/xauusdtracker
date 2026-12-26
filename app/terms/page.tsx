@@ -82,6 +82,9 @@ export default function TermsPage() {
           <p>
             Subscriptions are prepaid in advance for the selected access period (30 days for Monthly Pro at $48 or 365 days for Yearly Pro at $188). When your prepaid billing period expires, Pro access is automatically revoked and your account reverts to the limited Free Preview until a renewal payment is completed via M-Pesa Paybill or Cryptocurrency (NOWPayments). You may choose not to renew at any time prior to expiry. Refunds are processed at administrative discretion in accordance with applicable consumer laws.
           </p>
+          <p>
+            <strong className="text-white">Subscriptions bought in the Android app.</strong> If you subscribe through the {COMPANY_INFO.brandName} Android app, the purchase is made and billed through Google Play. It renews automatically each billing period (monthly or yearly) until you cancel. You can cancel at any time in Google Play (Play Store &gt; Profile &gt; Payments &amp; subscriptions &gt; Subscriptions). Cancelling stops the next renewal and you keep access until the end of the period you already paid for. Refunds for Google Play purchases are handled by Google Play under its refund policy. Subscriptions paid on the website by M-Pesa Paybill or cryptocurrency are prepaid for one period and do not renew automatically.
+          </p>
         </section>
 
         <section className="space-y-2">
