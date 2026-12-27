@@ -53,6 +53,7 @@ describe("Technical SEO: robots.txt & sitemap.xml", () => {
       "https://www.xauusdtracker.com/company",
       "https://www.xauusdtracker.com/terms",
       "https://www.xauusdtracker.com/privacy",
+      "https://www.xauusdtracker.com/delete-account",
       "https://www.xauusdtracker.com/disclaimer",
     ]);
 

@@ -7,6 +7,7 @@ import { refundPaymentSchema } from "@/lib/admin/validators";
 import { RATE_LIMIT_PRESETS } from "@/lib/security/rate-limit";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 export async function POST(
   req: NextRequest,

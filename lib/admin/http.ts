@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AdminAuthError } from "@/lib/admin/auth";
+import { isTransientDbError } from "@/lib/db-retry";
 
 export const ADMIN_SECURITY_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store, no-cache, must-revalidate, private",
@@ -52,44 +53,62 @@ export function adminSuccess<T>(
   );
 }
 
+function isNamedError(error: unknown, name: string): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    String((error as { name?: unknown }).name) === name
+  );
+}
+
 export function adminError(
   error: unknown,
   fallbackMessage = "Internal administrative server error."
 ) {
-  if (error instanceof AdminAuthError) {
+  if (error instanceof AdminAuthError || isNamedError(error, "AdminAuthError")) {
+    const authErr = error as AdminAuthError;
     return NextResponse.json(
       {
         ok: false,
-        error: error.message,
-        code: error.code,
+        error: authErr.message,
+        code: authErr.code ?? "AUTH_ERROR",
       },
       {
-        status: error.status,
+        status: authErr.status ?? 401,
         headers: {
           ...ADMIN_SECURITY_HEADERS,
-          ...(error.headers ?? {}),
+          ...(authErr.headers ?? {}),
         },
       }
     );
   }
 
-  if (error instanceof AdminServiceError) {
+  if (
+    error instanceof AdminServiceError ||
+    isNamedError(error, "AdminServiceError")
+  ) {
+    const svcErr = error as AdminServiceError;
     return NextResponse.json(
       {
         ok: false,
-        error: error.message,
-        code: error.code,
-        ...(error.details !== undefined ? { details: error.details } : {}),
+        error: svcErr.message,
+        code: svcErr.code ?? "BAD_REQUEST",
+        ...(svcErr.details !== undefined ? { details: svcErr.details } : {}),
       },
       {
-        status: error.status,
+        status: svcErr.status ?? 400,
         headers: ADMIN_SECURITY_HEADERS,
       }
     );
   }
 
-  if (error instanceof ZodError) {
-    const flattened = error.flatten();
+  if (error instanceof ZodError || isNamedError(error, "ZodError")) {
+    const zodErr = error as ZodError;
+    const flattened =
+      typeof zodErr.flatten === "function"
+        ? zodErr.flatten()
+        : { formErrors: [zodErr.message], fieldErrors: {} };
     return NextResponse.json(
       {
         ok: false,
@@ -146,12 +165,37 @@ export function adminError(
     );
   }
 
+  if (isTransientDbError(error)) {
+    console.error("[admin-api] Transient database error:", error);
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `${fallbackMessage} (Temporary database connection issue — please retry.)`,
+        code: prismaCode || "DB_TRANSIENT_ERROR",
+      },
+      { status: 503, headers: ADMIN_SECURITY_HEADERS }
+    );
+  }
+
   console.error("[admin-api] Unhandled error:", error);
+  const rawName =
+    error instanceof Error
+      ? error.name
+      : typeof error === "object" && error !== null && "name" in error
+      ? String((error as { name?: unknown }).name)
+      : "INTERNAL_ERROR";
+  const safeCode = prismaCode || (rawName && rawName !== "Error" ? rawName : "INTERNAL_ERROR");
+  const diagnosticSuffix =
+    prismaCode && /^P\d{4}$/.test(prismaCode)
+      ? ` (DB code: ${prismaCode})`
+      : safeCode !== "INTERNAL_ERROR"
+      ? ` (code: ${safeCode})`
+      : "";
   return NextResponse.json(
     {
       ok: false,
-      error: fallbackMessage,
-      code: "INTERNAL_ERROR",
+      error: `${fallbackMessage}${diagnosticSuffix}`,
+      code: safeCode,
     },
     { status: 500, headers: ADMIN_SECURITY_HEADERS }
   );

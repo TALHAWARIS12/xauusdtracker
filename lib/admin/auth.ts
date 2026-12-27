@@ -1,5 +1,6 @@
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
+import { withDbRetry } from "@/lib/db-retry";
 import {
   checkRateLimit,
   extractClientIp,
@@ -187,16 +188,18 @@ export async function requireAdmin(
   const ipAddress = extractClientIp(request?.headers);
 
   // Independently verify the actor in the database to prevent stale-JWT privilege escalation
-  const dbUser = await prisma.user.findUnique({
-    where: { id: sessionUser.id },
-    select: {
-      id: true,
-      email: true,
-      role: true,
-      status: true,
-      tokenVersion: true,
-    },
-  });
+  const dbUser = await withDbRetry(() =>
+    prisma.user.findUnique({
+      where: { id: sessionUser.id },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        status: true,
+        tokenVersion: true,
+      },
+    })
+  );
 
   if (!dbUser) {
     throw new AdminAuthError(

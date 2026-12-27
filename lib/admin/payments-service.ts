@@ -2,6 +2,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { withDbRetry } from "@/lib/db-retry";
 import { AdminServiceError } from "@/lib/admin/http";
 import { recordAuditEvent } from "@/lib/admin/audit";
 import { activateSuccessfulPayment } from "@/lib/payment-activation";
@@ -199,13 +200,23 @@ export async function approveManualPaymentService(
   paymentId: string,
   options?: { note?: string; reference?: string }
 ) {
-  const payment = await prisma.payment.findUnique({
-    where: { id: paymentId },
-    include: { user: { select: { id: true, email: true } } },
-  });
+  const payment = await withDbRetry(() =>
+    prisma.payment.findUnique({
+      where: { id: paymentId },
+      include: { user: { select: { id: true, email: true } } },
+    })
+  );
 
   if (!payment) {
     throw new AdminServiceError("Payment record not found.", 404, "PAYMENT_NOT_FOUND");
+  }
+
+  if (!payment.user) {
+    throw new AdminServiceError(
+      "Customer account linked to this payment no longer exists.",
+      404,
+      "USER_NOT_FOUND"
+    );
   }
 
   if (payment.status === "COMPLETED") {
@@ -235,12 +246,14 @@ export async function approveManualPaymentService(
       finalRef ? ` · Ref: ${finalRef}` : ""
     } · $${payment.amount.toFixed(2)}).`;
 
-  // Execute activation and audit log atomically so they never drift out of sync
+  // Execute activation and audit log safely so transient hiccups cannot fail an approval
   if (payment.status !== "PENDING") {
-    await prisma.payment.update({
-      where: { id: payment.id },
-      data: { status: "PENDING" },
-    });
+    await withDbRetry(() =>
+      prisma.payment.update({
+        where: { id: payment.id },
+        data: { status: "PENDING" },
+      })
+    );
   }
 
   const activationResult = await activateSuccessfulPayment(payment.id, finalRef);
@@ -253,7 +266,7 @@ export async function approveManualPaymentService(
     );
   }
 
-  await recordAuditEvent(prisma, {
+  const auditPayload = {
     adminUserId: actor.id,
     actorEmail: actor.email,
     targetUserId: payment.userId,
@@ -268,7 +281,19 @@ export async function approveManualPaymentService(
       currency: payment.currency,
     },
     ipAddress: actor.ipAddress,
-  });
+  };
+
+  try {
+    await recordAuditEvent(prisma, auditPayload);
+  } catch (auditErr) {
+    console.warn("[admin-payments] Retrying audit event write after approval:", auditErr);
+    await recordAuditEvent(prisma, auditPayload).catch((retryErr) => {
+      console.error(
+        "[admin-payments] Payment activated but audit log write failed:",
+        retryErr
+      );
+    });
+  }
 
   return {
     success: true,
@@ -284,10 +309,12 @@ export async function rejectManualPaymentService(
   paymentId: string,
   reason?: string
 ) {
-  const payment = await prisma.payment.findUnique({
-    where: { id: paymentId },
-    include: { user: { select: { id: true, email: true } } },
-  });
+  const payment = await withDbRetry(() =>
+    prisma.payment.findUnique({
+      where: { id: paymentId },
+      include: { user: { select: { id: true, email: true } } },
+    })
+  );
 
   if (!payment) {
     throw new AdminServiceError("Payment record not found.", 404, "PAYMENT_NOT_FOUND");
@@ -307,29 +334,31 @@ export async function rejectManualPaymentService(
       payment.providerReference ? ` · Ref: ${payment.providerReference}` : ""
     }).`;
 
-  await prisma.$transaction([
-    prisma.payment.update({
-      where: { id: payment.id },
-      data: { status: "FAILED" },
-    }),
-    prisma.adminAuditEvent.create({
-      data: {
-        adminUserId: actor.id,
-        actorEmail: actor.email,
-        targetUserId: payment.userId,
-        action: "REJECT_MANUAL_PAYMENT",
-        reason: validReason,
-        entityType: "PAYMENT",
-        entityId: payment.id,
-        metadata: {
-          provider: payment.provider,
-          providerReference: payment.providerReference,
-          amount: payment.amount,
+  await withDbRetry(() =>
+    prisma.$transaction([
+      prisma.payment.update({
+        where: { id: payment.id },
+        data: { status: "FAILED" },
+      }),
+      prisma.adminAuditEvent.create({
+        data: {
+          adminUserId: actor.id,
+          actorEmail: actor.email,
+          targetUserId: payment.userId,
+          action: "REJECT_MANUAL_PAYMENT",
+          reason: validReason,
+          entityType: "PAYMENT",
+          entityId: payment.id,
+          metadata: {
+            provider: payment.provider,
+            providerReference: payment.providerReference,
+            amount: payment.amount,
+          },
+          ipAddress: actor.ipAddress,
         },
-        ipAddress: actor.ipAddress,
-      },
-    }),
-  ]);
+      }),
+    ])
+  );
 
   return {
     success: true,
@@ -343,18 +372,20 @@ export async function refundPaymentService(
   paymentId: string,
   input: { reason: string; revokeAccess: boolean }
 ) {
-  const payment = await prisma.payment.findUnique({
-    where: { id: paymentId },
-    include: {
-      user: {
-        select: {
-          id: true,
-          email: true,
-          subscription: { select: { id: true, status: true, currentPeriodEnd: true } },
+  const payment = await withDbRetry(() =>
+    prisma.payment.findUnique({
+      where: { id: paymentId },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            subscription: { select: { id: true, status: true, currentPeriodEnd: true } },
+          },
         },
       },
-    },
-  });
+    })
+  );
 
   if (!payment) {
     throw new AdminServiceError("Payment record not found.", 404, "PAYMENT_NOT_FOUND");
@@ -376,46 +407,49 @@ export async function refundPaymentService(
     );
   }
 
-  await prisma.$transaction(async (tx) => {
-    await tx.payment.update({
-      where: { id: payment.id },
-      data: { status: "REFUNDED" },
-    });
-
-    if (input.revokeAccess) {
-      await tx.subscription.upsert({
-        where: { userId: payment.userId },
-        create: {
-          userId: payment.userId,
-          status: "INACTIVE",
-          source: "MANUAL_OVERRIDE",
-          currentPeriodEnd: null,
-        },
-        update: {
-          status: "INACTIVE",
-          currentPeriodEnd: null,
-        },
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: { status: "REFUNDED" },
       });
-    }
 
-    await recordAuditEvent(tx, {
-      adminUserId: actor.id,
-      actorEmail: actor.email,
-      targetUserId: payment.userId,
-      action: "REFUND_PAYMENT",
-      reason: input.reason.trim(),
-      entityType: "PAYMENT",
-      entityId: payment.id,
-      metadata: {
-        provider: payment.provider,
-        providerReference: payment.providerReference,
-        amount: payment.amount,
-        currency: payment.currency,
-        accessRevoked: input.revokeAccess,
-      },
-      ipAddress: actor.ipAddress,
-    });
-  });
+      if (input.revokeAccess) {
+        await tx.subscription.upsert({
+          where: { userId: payment.userId },
+          create: {
+            userId: payment.userId,
+            status: "INACTIVE",
+            source: "MANUAL_OVERRIDE",
+            currentPeriodEnd: null,
+          },
+          update: {
+            status: "INACTIVE",
+            currentPeriodEnd: null,
+          },
+        });
+      }
+
+      await recordAuditEvent(tx, {
+        adminUserId: actor.id,
+        actorEmail: actor.email,
+        targetUserId: payment.userId,
+        action: "REFUND_PAYMENT",
+        reason: input.reason.trim(),
+        entityType: "PAYMENT",
+        entityId: payment.id,
+        metadata: {
+          provider: payment.provider,
+          providerReference: payment.providerReference,
+          amount: payment.amount,
+          currency: payment.currency,
+          accessRevoked: input.revokeAccess,
+        },
+        ipAddress: actor.ipAddress,
+      });
+    },
+    { maxWait: 10_000, timeout: 20_000 }
+  );
 
   return {
     success: true,
@@ -463,24 +497,28 @@ export async function directApprovePaymentByEmailService(
     } catch {}
   }
 
-  let user = await prisma.user.findUnique({
-    where: { email: cleanEmail },
-  });
+  let user = await withDbRetry(() =>
+    prisma.user.findUnique({
+      where: { email: cleanEmail },
+    })
+  );
 
   let createdNewAccount = false;
   if (!user) {
     const tempPassword = crypto.randomBytes(16).toString("base64url");
     const tempHash = await bcrypt.hash(tempPassword, 10);
-    user = await prisma.user.create({
-      data: {
-        email: cleanEmail,
-        passwordHash: tempHash,
-        role: "USER",
-        subscription: {
-          create: { status: "INACTIVE" },
+    user = await withDbRetry(() =>
+      prisma.user.create({
+        data: {
+          email: cleanEmail,
+          passwordHash: tempHash,
+          role: "USER",
+          subscription: {
+            create: { status: "INACTIVE" },
+          },
         },
-      },
-    });
+      })
+    );
     createdNewAccount = true;
   }
 
@@ -491,9 +529,11 @@ export async function directApprovePaymentByEmailService(
     `PB-DIRECT-${Date.now().toString(36).toUpperCase()}-${randomSuffix}`;
 
   if (cleanRefInput) {
-    const existingByRef = await prisma.payment.findUnique({
-      where: { providerReference: finalReference },
-    });
+    const existingByRef = await withDbRetry(() =>
+      prisma.payment.findUnique({
+        where: { providerReference: finalReference },
+      })
+    );
     if (existingByRef) {
       if (existingByRef.status === "COMPLETED") {
         throw new AdminServiceError(
@@ -506,16 +546,18 @@ export async function directApprovePaymentByEmailService(
     }
   }
 
-  const payment = await prisma.payment.create({
-    data: {
-      userId: user.id,
-      provider: "PAYBILL",
-      providerReference: finalReference,
-      amount: priceUsd,
-      currency: "USD",
-      status: "PENDING",
-    },
-  });
+  const payment = await withDbRetry(() =>
+    prisma.payment.create({
+      data: {
+        userId: user.id,
+        provider: "PAYBILL",
+        providerReference: finalReference,
+        amount: priceUsd,
+        currency: "USD",
+        status: "PENDING",
+      },
+    })
+  );
 
   const activationResult = await activateSuccessfulPayment(
     payment.id,
@@ -540,7 +582,7 @@ export async function directApprovePaymentByEmailService(
     (input.note && input.note.trim()) ||
     `Direct Paybill approval for ${planName} ($${priceUsd}) · Ref: ${finalReference}`;
 
-  await recordAuditEvent(prisma, {
+  const directAuditPayload = {
     adminUserId: actor.id,
     actorEmail: actor.email,
     targetUserId: user.id,
@@ -557,7 +599,19 @@ export async function directApprovePaymentByEmailService(
       createdNewAccount,
     },
     ipAddress: actor.ipAddress,
-  });
+  };
+
+  try {
+    await recordAuditEvent(prisma, directAuditPayload);
+  } catch (auditErr) {
+    console.warn("[admin-payments] Retrying direct-approve audit write:", auditErr);
+    await recordAuditEvent(prisma, directAuditPayload).catch((retryErr) => {
+      console.error(
+        "[admin-payments] Direct payment activated but audit log write failed:",
+        retryErr
+      );
+    });
+  }
 
   return {
     success: true,

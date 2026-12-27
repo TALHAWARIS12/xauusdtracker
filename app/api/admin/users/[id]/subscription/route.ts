@@ -5,6 +5,7 @@ import { manageUserSubscription } from "@/lib/admin/subscriptions-service";
 import { manageSubscriptionSchema } from "@/lib/admin/validators";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 export async function POST(
   req: NextRequest,

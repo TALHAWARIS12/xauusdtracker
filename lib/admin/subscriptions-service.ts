@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { withDbRetry } from "@/lib/db-retry";
 import { AdminServiceError } from "@/lib/admin/http";
 import { recordAuditEvent } from "@/lib/admin/audit";
 import { ensurePlanExists } from "@/lib/ensure-plans";
@@ -145,14 +146,16 @@ export async function manageUserSubscription(
     reason?: string;
   }
 ) {
-  const targetUser = await prisma.user.findUnique({
-    where: { id: targetUserId },
-    select: {
-      id: true,
-      email: true,
-      subscription: true,
-    },
-  });
+  const targetUser = await withDbRetry(() =>
+    prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: {
+        id: true,
+        email: true,
+        subscription: true,
+      },
+    })
+  );
 
   if (!targetUser) {
     throw new AdminServiceError("Target user not found.", 404, "USER_NOT_FOUND");
@@ -198,7 +201,7 @@ export async function manageUserSubscription(
       });
 
       return sub;
-    });
+    }, { maxWait: 10_000, timeout: 20_000 });
 
     return {
       success: true,
@@ -246,7 +249,7 @@ export async function manageUserSubscription(
       });
 
       return sub;
-    });
+    }, { maxWait: 10_000, timeout: 20_000 });
 
     return {
       success: true,
@@ -346,7 +349,7 @@ export async function manageUserSubscription(
     });
 
     return sub;
-  });
+  }, { maxWait: 10_000, timeout: 20_000 });
 
   return {
     success: true,
@@ -416,7 +419,7 @@ export async function reconcileExpiredSubscriptions(
     });
 
     return updateRes.count;
-  });
+  }, { maxWait: 10_000, timeout: 20_000 });
 
   return { reconciledCount: result };
 }
