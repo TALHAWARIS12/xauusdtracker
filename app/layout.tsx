@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
@@ -9,23 +9,23 @@ import { DEFAULT_OG_IMAGE, PUBLIC_ROUTE_SEO, SITE_NAME, SITE_URL } from "@/lib/s
 import { buildGlobalGraphSchema } from "@/lib/schema";
 import { JsonLd } from "@/components/seo/JsonLd";
 
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
+const inter = localFont({
+  src: "./fonts/inter-latin.woff2",
+  weight: "400 800",
   display: "swap",
   variable: "--font-inter",
 });
 
-const plusJakartaSans = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  weight: ["500", "600", "700", "800"],
+const plusJakartaSans = localFont({
+  src: "./fonts/plus-jakarta-sans-latin.woff2",
+  weight: "500 800",
   display: "swap",
   variable: "--font-plus-jakarta-sans",
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
+const jetbrainsMono = localFont({
+  src: "./fonts/jetbrains-mono-latin.woff2",
+  weight: "400 600",
   display: "swap",
   variable: "--font-jetbrains-mono",
 });

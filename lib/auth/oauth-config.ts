@@ -36,6 +36,27 @@ let cachedAppleSecret: {
   expiresAtSeconds: number;
 } | null = null;
 
+const PLACEHOLDER_ENV_VALUES = new Set(["null", "undefined", "none", "nil", "n/a"]);
+
+/**
+ * Reads an environment variable and treats blank or literal placeholder values
+ * like `"null"` / `"undefined"` as unset so incomplete setups fail gracefully.
+ */
+function readEnvValue(raw?: string): string {
+  if (typeof raw !== "string") return "";
+  let cleaned = raw.trim();
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned || PLACEHOLDER_ENV_VALUES.has(cleaned.toLowerCase())) {
+    return "";
+  }
+  return cleaned;
+}
+
 const loggedConfigWarnings = new Set<string>();
 
 function logConfigWarningOnce(key: string, message: string) {
@@ -54,24 +75,26 @@ export function diagnoseOAuthProviderConfig(
 ): { configured: boolean; missing: string[]; hint?: string } {
   if (provider === "google") {
     const missing: string[] = [];
-    if (!(env.AUTH_GOOGLE_ID || env.GOOGLE_CLIENT_ID || "").trim()) {
+    if (!(readEnvValue(env.AUTH_GOOGLE_ID) || readEnvValue(env.GOOGLE_CLIENT_ID))) {
       missing.push("AUTH_GOOGLE_ID");
     }
-    if (!(env.AUTH_GOOGLE_SECRET || env.GOOGLE_CLIENT_SECRET || "").trim()) {
+    if (!(readEnvValue(env.AUTH_GOOGLE_SECRET) || readEnvValue(env.GOOGLE_CLIENT_SECRET))) {
       missing.push("AUTH_GOOGLE_SECRET");
     }
     return { configured: missing.length === 0, missing };
   }
 
   const missing: string[] = [];
-  const hasClientId = Boolean((env.AUTH_APPLE_ID || env.APPLE_CLIENT_ID || "").trim());
+  const hasClientId = Boolean(
+    readEnvValue(env.AUTH_APPLE_ID) || readEnvValue(env.APPLE_CLIENT_ID)
+  );
   if (!hasClientId) missing.push("AUTH_APPLE_ID");
 
-  const hasTeam = Boolean((env.APPLE_TEAM_ID || "").trim());
-  const hasKey = Boolean((env.APPLE_KEY_ID || "").trim());
-  const hasPrivateKey = Boolean((env.APPLE_PRIVATE_KEY || "").trim());
+  const hasTeam = Boolean(readEnvValue(env.APPLE_TEAM_ID));
+  const hasKey = Boolean(readEnvValue(env.APPLE_KEY_ID));
+  const hasPrivateKey = Boolean(readEnvValue(env.APPLE_PRIVATE_KEY));
   const hasStaticSecret = Boolean(
-    (env.AUTH_APPLE_SECRET || env.APPLE_CLIENT_SECRET || "").trim()
+    readEnvValue(env.AUTH_APPLE_SECRET) || readEnvValue(env.APPLE_CLIENT_SECRET)
   );
 
   if (!hasStaticSecret && !(hasTeam && hasKey && hasPrivateKey)) {
@@ -184,12 +207,11 @@ export function resetAppleClientSecretCache() {
 export function getGoogleOAuthConfig(
   env: NodeJS.ProcessEnv = process.env
 ): OAuthProviderCredentials | null {
-  const clientId = (env.AUTH_GOOGLE_ID || env.GOOGLE_CLIENT_ID || "").trim();
-  const clientSecret = (
-    env.AUTH_GOOGLE_SECRET ||
-    env.GOOGLE_CLIENT_SECRET ||
-    ""
-  ).trim();
+  const clientId =
+    readEnvValue(env.AUTH_GOOGLE_ID) || readEnvValue(env.GOOGLE_CLIENT_ID);
+  const clientSecret =
+    readEnvValue(env.AUTH_GOOGLE_SECRET) ||
+    readEnvValue(env.GOOGLE_CLIENT_SECRET);
   if (!clientId || !clientSecret) {
     if (clientId || clientSecret) {
       logConfigWarningOnce(
@@ -217,15 +239,13 @@ export function getGoogleOAuthConfig(
 export function getAppleOAuthConfig(
   env: NodeJS.ProcessEnv = process.env
 ): OAuthProviderCredentials | null {
-  const clientId = (env.AUTH_APPLE_ID || env.APPLE_CLIENT_ID || "").trim();
-  const teamId = (env.APPLE_TEAM_ID || "").trim();
-  const keyId = (env.APPLE_KEY_ID || "").trim();
-  const privateKey = (env.APPLE_PRIVATE_KEY || "").trim();
-  const staticSecret = (
-    env.AUTH_APPLE_SECRET ||
-    env.APPLE_CLIENT_SECRET ||
-    ""
-  ).trim();
+  const clientId =
+    readEnvValue(env.AUTH_APPLE_ID) || readEnvValue(env.APPLE_CLIENT_ID);
+  const teamId = readEnvValue(env.APPLE_TEAM_ID);
+  const keyId = readEnvValue(env.APPLE_KEY_ID);
+  const privateKey = readEnvValue(env.APPLE_PRIVATE_KEY);
+  const staticSecret =
+    readEnvValue(env.AUTH_APPLE_SECRET) || readEnvValue(env.APPLE_CLIENT_SECRET);
 
   if (!clientId) {
     if (teamId || keyId || privateKey || staticSecret) {

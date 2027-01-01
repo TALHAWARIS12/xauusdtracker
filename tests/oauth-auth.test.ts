@@ -311,6 +311,16 @@ describe("Google & Apple OAuth Configuration, Apple Quirks, Account Linking & Gu
       ).toEqual({ clientId: "gid-2", clientSecret: "gsec-2" });
 
       expect(getGoogleOAuthConfig({ NODE_ENV: "test" })).toBeNull();
+      expect(
+        getAppleOAuthConfig({
+          NODE_ENV: "test",
+          AUTH_APPLE_ID: "null",
+          APPLE_TEAM_ID: "null",
+          APPLE_KEY_ID: "null",
+          APPLE_PRIVATE_KEY: "null",
+          AUTH_APPLE_SECRET: "null",
+        })
+      ).toBeNull();
     });
 
     it("unescapes PEM private keys safely", () => {
