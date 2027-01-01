@@ -5,16 +5,28 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Lock, Mail, CheckCircle2, AlertCircle, ArrowRight, Gift, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { registerUser, RegisterState } from "@/actions/auth-actions";
+import { OAuthButtons } from "@/components/auth/OAuthButtons";
+import { resolveAuthPageError } from "@/lib/auth/oauth-errors";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 
 function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const refCode = searchParams.get("ref") ?? "";
+  const callbackUrl = searchParams.get("callbackUrl") ?? "";
+  const queryError = resolveAuthPageError(
+    searchParams.get("error"),
+    searchParams.get("provider")
+  );
 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [timezone, setTimezone] = useState("");
+  const [oauthPending, setOauthPending] = useState(false);
+
+  const loginHref = callbackUrl
+    ? `/login?callbackUrl=${encodeURIComponent(callbackUrl)}`
+    : "/login";
 
   useEffect(() => {
     try {
@@ -87,6 +99,31 @@ function RegisterForm() {
           </div>
         ) : (
           <>
+            {/* OAuth / Redirect Error Notice */}
+            {queryError && !state?.error && (
+              <div
+                role="alert"
+                className={`mb-6 p-3.5 rounded-xl flex items-start gap-3 text-xs border ${
+                  queryError.tone === "info"
+                    ? "bg-white/[0.04] border-white/15 text-slate-200"
+                    : queryError.tone === "warning"
+                    ? "bg-gold-500/10 border-gold-500/30 text-gold-200"
+                    : "bg-bear-500/10 border-bear-500/30 text-bear-300"
+                }`}
+              >
+                <AlertCircle
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    queryError.tone === "info"
+                      ? "text-slate-300"
+                      : queryError.tone === "warning"
+                      ? "text-gold-400"
+                      : "text-bear-400"
+                  }`}
+                />
+                <span>{queryError.message}</span>
+              </div>
+            )}
+
             {/* General Error Notice */}
             {state?.error && (
               <div className="mb-6 p-3.5 bg-bear-500/10 border border-bear-500/30 rounded-xl flex items-start gap-3 text-xs text-bear-300">
@@ -97,6 +134,18 @@ function RegisterForm() {
                 </div>
               </div>
             )}
+
+            {/* Google & Apple OAuth */}
+            <div className="mb-4">
+              <OAuthButtons
+                mode="signup"
+                callbackUrl={callbackUrl || undefined}
+                referralCode={refCode || undefined}
+                timezone={timezone || undefined}
+                disabled={isPending}
+                onPendingChange={setOauthPending}
+              />
+            </div>
 
             {/* Form */}
             <form action={formAction} className="space-y-4">
@@ -218,7 +267,7 @@ function RegisterForm() {
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={isPending}
+                  disabled={isPending || oauthPending}
                   className="w-full py-3 px-4 bg-gradient-to-r from-gold-400 to-gold-500 hover:from-gold-300 hover:to-gold-400 text-ink-950 font-semibold text-sm rounded-xl shadow-gold hover:shadow-lg transition-all duration-150 flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {isPending ? (
@@ -243,7 +292,7 @@ function RegisterForm() {
           <p className="text-sm text-slate-400">
             Already have an account?{" "}
             <Link
-              href="/login"
+              href={loginHref}
               className="text-gold-400 hover:text-gold-300 font-medium transition-colors"
             >
               Sign in

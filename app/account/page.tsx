@@ -14,6 +14,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { getUserSubscription } from "@/lib/subscription";
+import { isApplePrivateRelayEmail } from "@/lib/auth/oauth-account";
 import { ChangePasswordForm } from "@/components/account/ChangePasswordForm";
 import { ReferralPanel } from "@/components/account/ReferralPanel";
 import { ClientSubscriptionSync } from "@/components/layout/ClientSubscriptionSync";
@@ -45,6 +46,9 @@ export default async function AccountPage() {
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
     include: {
+      accounts: {
+        select: { provider: true },
+      },
       subscription: {
         include: { plan: true },
       },
@@ -58,6 +62,12 @@ export default async function AccountPage() {
   if (!user) {
     redirect("/login");
   }
+
+  const linkedProviders = Array.from(
+    new Set(user.accounts.map((a) => a.provider))
+  );
+  const hasPassword = Boolean(user.passwordHash);
+  const isPrivateRelay = isApplePrivateRelayEmail(user.email);
 
   const sub = user.subscription;
   const isSubscribed = subInfo.isSubscribed;
@@ -168,9 +178,42 @@ export default async function AccountPage() {
           </div>
 
           <div className="space-y-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 text-xs">
-            <div className="flex justify-between">
+            {user.name && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Name:</span>
+                <span className="text-white font-medium text-right">{user.name}</span>
+              </div>
+            )}
+            <div className="flex justify-between gap-2 items-center">
               <span className="text-slate-400">Email Address:</span>
-              <span className="text-white font-medium">{user.email}</span>
+              <span className="text-white font-medium text-right flex items-center gap-1.5 flex-wrap justify-end">
+                <span>{user.email}</span>
+                {isPrivateRelay && (
+                  <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-300">
+                    Hide My Email
+                  </span>
+                )}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2 items-center">
+              <span className="text-slate-400">Sign-in Methods:</span>
+              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                {hasPassword && (
+                  <span className="rounded bg-white/[0.06] border border-white/10 px-2 py-0.5 text-[10px] font-semibold text-slate-200">
+                    Password
+                  </span>
+                )}
+                {linkedProviders.includes("google") && (
+                  <span className="rounded bg-white/[0.06] border border-white/10 px-2 py-0.5 text-[10px] font-semibold text-slate-200">
+                    Google
+                  </span>
+                )}
+                {linkedProviders.includes("apple") && (
+                  <span className="rounded bg-white/[0.06] border border-white/10 px-2 py-0.5 text-[10px] font-semibold text-slate-200">
+                    Apple
+                  </span>
+                )}
+              </div>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Account ID:</span>
@@ -303,7 +346,10 @@ export default async function AccountPage() {
       </div>
 
       {/* Security & Passkey Management */}
-      <ChangePasswordForm />
+      <ChangePasswordForm
+        hasPassword={hasPassword}
+        linkedProviders={linkedProviders}
+      />
 
       {/* Refer & Earn Panel */}
       <ReferralPanel

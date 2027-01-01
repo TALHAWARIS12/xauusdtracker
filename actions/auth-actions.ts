@@ -12,6 +12,16 @@ import {
   extractClientIp,
   RATE_LIMIT_PRESETS,
 } from "@/lib/security/rate-limit";
+import {
+  buildOAuthOnlyLoginMessage,
+  formatOAuthProvidersLabel,
+  type SupportedOAuthProvider,
+} from "@/lib/auth/oauth-account";
+import {
+  detectSecureRequest,
+  diagnoseOAuthProviderConfig,
+  isOAuthProviderConfigured,
+} from "@/lib/auth/oauth-config";
 
 const registerSchema = z
   .object({
@@ -40,6 +50,23 @@ export type RegisterState = {
     confirmPassword?: string[];
   };
 };
+
+function isNextRedirectError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "digest" in error &&
+    typeof (error as { digest?: unknown }).digest === "string" &&
+    (error as { digest: string }).digest.startsWith("NEXT_REDIRECT")
+  );
+}
+
+function sanitizeCallbackPath(raw?: string | null): string {
+  if (typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("//")) {
+    return raw;
+  }
+  return "/dashboard";
+}
 
 export async function registerUser(
   _prevState: RegisterState | null,
@@ -72,9 +99,23 @@ export async function registerUser(
 
     const existingUser = await prisma.user.findUnique({
       where: { email: normalizedEmail },
+      select: {
+        id: true,
+        passwordHash: true,
+        accounts: { select: { provider: true } },
+      },
     });
 
     if (existingUser) {
+      if (!existingUser.passwordHash && existingUser.accounts.length > 0) {
+        const providerLabel = formatOAuthProvidersLabel(
+          existingUser.accounts.map((a) => a.provider)
+        );
+        return {
+          success: false,
+          error: `An account with this email already exists via ${providerLabel}. Please sign in with ${providerLabel} instead.`,
+        };
+      }
       return {
         success: false,
         error: "An account with this email address is already registered.",
@@ -86,7 +127,11 @@ export async function registerUser(
 
     // Validate referral code if provided
     let referredByCode: string | undefined;
-    if (rawReferralCode && typeof rawReferralCode === "string" && rawReferralCode.trim().length > 0) {
+    if (
+      rawReferralCode &&
+      typeof rawReferralCode === "string" &&
+      rawReferralCode.trim().length > 0
+    ) {
       const referrer = await prisma.user.findUnique({
         where: { referralCode: rawReferralCode.trim().toUpperCase() },
         select: { id: true },
@@ -189,14 +234,24 @@ export async function loginUser(
   } catch {}
 
   try {
-    // Check if account is explicitly suspended before attempting signIn so user gets accurate feedback
+    // Check if account is explicitly suspended or OAuth-only before attempting credentials signIn
     const existing = await prisma.user.findUnique({
       where: { email: normalizedEmail },
-      select: { status: true },
+      select: {
+        status: true,
+        passwordHash: true,
+        accounts: { select: { provider: true } },
+      },
     });
     if (existing && existing.status !== "ACTIVE") {
       return {
         error: "This account has been suspended. Please contact support for assistance.",
+      };
+    }
+    if (existing && !existing.passwordHash) {
+      const linkedProviders = existing.accounts.map((a) => a.provider);
+      return {
+        error: buildOAuthOnlyLoginMessage(linkedProviders),
       };
     }
   } catch {}
@@ -215,13 +270,7 @@ export async function loginUser(
     }
   } catch (error) {
     // Next.js redirection works by throwing a NEXT_REDIRECT error
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "digest" in error &&
-      typeof (error as any).digest === "string" &&
-      (error as any).digest.startsWith("NEXT_REDIRECT")
-    ) {
+    if (isNextRedirectError(error)) {
       throw error;
     }
 
@@ -241,15 +290,95 @@ export async function loginUser(
   } catch {}
 
   const rawCallback = formData.get("callbackUrl");
-  const safeCallback =
-    typeof rawCallback === "string" &&
-    rawCallback.startsWith("/") &&
-    !rawCallback.startsWith("//")
-      ? rawCallback
-      : "/dashboard";
+  const safeCallback = sanitizeCallbackPath(
+    typeof rawCallback === "string" ? rawCallback : null
+  );
 
   // Issue relative redirect to keep the operator session on the current active domain
   redirect(safeCallback);
+}
+
+export type OAuthSignInResult = {
+  error?: string;
+};
+
+/**
+ * Initiates Google or Apple OAuth sign-in / sign-up via NextAuth v5.
+ * Never crashes if a provider's environment variables are not configured yet.
+ */
+export async function signInWithOAuth(
+  provider: SupportedOAuthProvider,
+  options?: {
+    callbackUrl?: string;
+    referralCode?: string;
+    timezone?: string;
+  }
+): Promise<OAuthSignInResult> {
+  if (provider !== "google" && provider !== "apple") {
+    return { error: "Unsupported sign-in provider." };
+  }
+
+  const label = provider === "google" ? "Google" : "Apple";
+
+  if (!isOAuthProviderConfigured(provider)) {
+    const diag = diagnoseOAuthProviderConfig(provider);
+    console.warn(
+      `[auth] ${label} OAuth requested while unconfigured. Missing: ${diag.missing.join(", ")}${
+        diag.hint ? ` (${diag.hint})` : ""
+      }`
+    );
+    return {
+      error: `${label} sign-in is not currently available. Please sign in with email and password or try another provider.`,
+    };
+  }
+
+  const safeCallback = sanitizeCallbackPath(options?.callbackUrl);
+
+  // Persist optional referral code & timezone across OAuth redirect (SameSite=None on HTTPS for Apple form_post)
+  try {
+    let reqHeaders: Headers | null = null;
+    try {
+      reqHeaders = new Headers(await headers());
+    } catch {}
+    const isSecure = detectSecureRequest(undefined, reqHeaders);
+    const cookieStore = await cookies();
+    const oauthTempCookieOpts = {
+      path: "/",
+      maxAge: 60 * 15,
+      httpOnly: true,
+      sameSite: (isSecure ? "none" : "lax") as "none" | "lax",
+      secure: isSecure,
+    };
+
+    const refCode = options?.referralCode?.trim();
+    if (refCode) {
+      cookieStore.set("xauusd_oauth_ref", refCode.slice(0, 64), oauthTempCookieOpts);
+    } else {
+      cookieStore.delete("xauusd_oauth_ref");
+    }
+
+    const tz = options?.timezone?.trim();
+    if (tz) {
+      cookieStore.set("xauusd_oauth_tz", tz.slice(0, 100), oauthTempCookieOpts);
+    }
+
+    cookieStore.delete("sandbox_pro");
+    cookieStore.delete("pro_access");
+  } catch {}
+
+  try {
+    await signIn(provider, { redirectTo: safeCallback });
+  } catch (error) {
+    if (isNextRedirectError(error)) {
+      throw error;
+    }
+    console.error(`[auth] ${label} OAuth initiation failed:`, error);
+    return {
+      error: `Unable to start ${label} sign-in right now. Please try again.`,
+    };
+  }
+
+  return {};
 }
 
 export type ChangePasswordState = {
@@ -278,12 +407,12 @@ export async function changePassword(
     };
   }
 
-  const currentPassword = formData.get("currentPassword") as string;
-  const newPassword = formData.get("newPassword") as string;
-  const confirmNewPassword = formData.get("confirmNewPassword") as string;
+  const currentPassword = (formData.get("currentPassword") as string) ?? "";
+  const newPassword = (formData.get("newPassword") as string) ?? "";
+  const confirmNewPassword = (formData.get("confirmNewPassword") as string) ?? "";
 
-  if (!currentPassword || !newPassword || !confirmNewPassword) {
-    return { error: "All password fields are required." };
+  if (!newPassword || !confirmNewPassword) {
+    return { error: "New password and confirmation are required." };
   }
 
   if (newPassword.length < 8 || newPassword.length > 72) {
@@ -298,7 +427,7 @@ export async function changePassword(
     where: { id: session.user.id },
   });
 
-  if (!user || !user.passwordHash) {
+  if (!user) {
     return { error: "User record not found." };
   }
 
@@ -306,9 +435,15 @@ export async function changePassword(
     return { error: "This account has been suspended." };
   }
 
-  const isValid = await bcrypt.compare(currentPassword, user.passwordHash);
-  if (!isValid) {
-    return { error: "Current password does not match our records." };
+  // Existing password users must verify their current password; OAuth-only users may set an initial password
+  if (user.passwordHash) {
+    if (!currentPassword) {
+      return { error: "All password fields are required." };
+    }
+    const isValid = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!isValid) {
+      return { error: "Current password does not match our records." };
+    }
   }
 
   const newHash = await bcrypt.hash(newPassword, 10);

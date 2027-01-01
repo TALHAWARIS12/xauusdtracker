@@ -17,6 +17,7 @@ export const authConfig: NextAuthConfig = {
   },
   pages: {
     signIn: "/login",
+    error: "/login",
   },
   callbacks: {
     async redirect({ url, baseUrl }) {
@@ -41,6 +42,12 @@ export const authConfig: NextAuthConfig = {
       if (user) {
         token.id = user.id;
         token.email = user.email ?? token.email;
+        if (typeof user.name === "string" && user.name.trim()) {
+          token.name = user.name;
+        }
+        if (typeof user.image === "string" && user.image.trim()) {
+          token.picture = user.image;
+        }
         token.role = user.role ?? "USER";
         token.status = user.status ?? "ACTIVE";
         token.tokenVersion = user.tokenVersion ?? 0;
@@ -68,6 +75,12 @@ export const authConfig: NextAuthConfig = {
         session.user.id = resolvedId;
         if (typeof token.email === "string" && token.email) {
           session.user.email = token.email;
+        }
+        if (typeof token.name === "string" && token.name) {
+          session.user.name = token.name;
+        }
+        if (typeof token.picture === "string" && token.picture) {
+          session.user.image = token.picture;
         }
         session.user.role = (token.role as "USER" | "ADMIN") ?? "USER";
         session.user.status = (token.status as "ACTIVE" | "SUSPENDED") ?? "ACTIVE";

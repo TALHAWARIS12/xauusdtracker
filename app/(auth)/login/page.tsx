@@ -5,21 +5,30 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Lock, Mail, ArrowRight, AlertCircle, CheckCircle2, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { loginUser, LoginState } from "@/actions/auth-actions";
+import { OAuthButtons } from "@/components/auth/OAuthButtons";
+import { resolveAuthPageError } from "@/lib/auth/oauth-errors";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 import { clearClientSubscriptionCache } from "@/hooks/useClientSubscription";
 
 function LoginForm() {
   const searchParams = useSearchParams();
   const enrolled = searchParams.get("enrolled") === "true";
-  const suspended = searchParams.get("error") === "suspended";
-  const sessionExpired = searchParams.get("error") === "session_expired";
+  const queryError = resolveAuthPageError(
+    searchParams.get("error"),
+    searchParams.get("provider")
+  );
   const callbackUrl = searchParams.get("callbackUrl") || "";
   const [showPassword, setShowPassword] = useState(false);
+  const [oauthPending, setOauthPending] = useState(false);
 
   const [state, formAction, isPending] = useActionState<LoginState | null, FormData>(
     loginUser,
     null
   );
+
+  const registerHref = callbackUrl
+    ? `/register?callbackUrl=${encodeURIComponent(callbackUrl)}`
+    : "/register";
 
   return (
     <div className="w-full max-w-[420px] mx-auto">
@@ -50,17 +59,28 @@ function LoginForm() {
           </div>
         )}
 
-        {/* Suspended or Expired Session Notice */}
-        {suspended && !state?.error && (
-          <div className="mb-6 p-3.5 bg-bear-500/10 border border-bear-500/30 rounded-xl flex items-start gap-3 text-xs text-bear-300">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-bear-400" />
-            <span>Your account has been suspended. Please contact support for assistance.</span>
-          </div>
-        )}
-        {sessionExpired && !state?.error && (
-          <div className="mb-6 p-3.5 bg-gold-500/10 border border-gold-500/30 rounded-xl flex items-start gap-3 text-xs text-gold-200">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-gold-400" />
-            <span>Your administrative session expired or was revoked. Please sign in again.</span>
+        {/* OAuth / Redirect Error Notice */}
+        {queryError && !state?.error && (
+          <div
+            role="alert"
+            className={`mb-6 p-3.5 rounded-xl flex items-start gap-3 text-xs border ${
+              queryError.tone === "info"
+                ? "bg-white/[0.04] border-white/15 text-slate-200"
+                : queryError.tone === "warning"
+                ? "bg-gold-500/10 border-gold-500/30 text-gold-200"
+                : "bg-bear-500/10 border-bear-500/30 text-bear-300"
+            }`}
+          >
+            <AlertCircle
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                queryError.tone === "info"
+                  ? "text-slate-300"
+                  : queryError.tone === "warning"
+                  ? "text-gold-400"
+                  : "text-bear-400"
+              }`}
+            />
+            <span>{queryError.message}</span>
           </div>
         )}
 
@@ -74,6 +94,16 @@ function LoginForm() {
             </div>
           </div>
         )}
+
+        {/* Google & Apple OAuth */}
+        <div className="mb-4">
+          <OAuthButtons
+            mode="signin"
+            callbackUrl={callbackUrl || undefined}
+            disabled={isPending}
+            onPendingChange={setOauthPending}
+          />
+        </div>
 
         {/* Form */}
         <form
@@ -151,7 +181,7 @@ function LoginForm() {
           <div className="pt-2">
             <button
               type="submit"
-              disabled={isPending}
+              disabled={isPending || oauthPending}
               className="w-full py-3 px-4 bg-gradient-to-r from-gold-400 to-gold-500 hover:from-gold-300 hover:to-gold-400 text-ink-950 font-semibold text-sm rounded-xl shadow-gold hover:shadow-lg transition-all duration-150 flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {isPending ? (
@@ -174,7 +204,7 @@ function LoginForm() {
           <p className="text-sm text-slate-400">
             Don&apos;t have an account?{" "}
             <Link
-              href="/register"
+              href={registerHref}
               className="text-gold-400 hover:text-gold-300 font-medium transition-colors"
             >
               Create account
