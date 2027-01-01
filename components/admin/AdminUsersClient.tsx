@@ -195,6 +195,11 @@ export function AdminUsersClient() {
   const [resetCustomPass, setResetCustomPass] = useState("");
   const [resetReason, setResetReason] = useState("");
   const [resetting, setResetting] = useState(false);
+  const [resetModalError, setResetModalError] = useState<string | null>(null);
+  const [resetModalResult, setResetModalResult] = useState<{
+    email: string;
+    password: string;
+  } | null>(null);
 
   // Confirmation Modal (Suspend/Activate, Role Change, Delete)
   const [confirmState, setConfirmState] = useState<{
@@ -381,7 +386,20 @@ export function AdminUsersClient() {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetUser) return;
+
+    const trimmedCustom = resetCustomPass.trim();
+    if (
+      trimmedCustom.length > 0 &&
+      (trimmedCustom.length < 8 || trimmedCustom.length > 72)
+    ) {
+      setResetModalError(
+        "Custom password must be between 8 and 72 characters (or leave blank to auto-generate)."
+      );
+      return;
+    }
+
     setResetting(true);
+    setResetModalError(null);
     setFeedback(null);
     try {
       const res = await adminFetch<{ newPassword: string; email: string }>(
@@ -389,17 +407,18 @@ export function AdminUsersClient() {
         {
           method: "POST",
           body: {
-            customPassword: resetCustomPass.trim(),
+            customPassword: trimmedCustom,
             reason: resetReason.trim() || undefined,
           },
         }
       );
 
-      setGeneratedCreds({
+      const creds = {
         email: res.data.email,
         password: res.data.newPassword,
-      });
-      setResetUser(null);
+      };
+      setGeneratedCreds(creds);
+      setResetModalResult(creds);
       setResetCustomPass("");
       setResetReason("");
       setFeedback({
@@ -407,9 +426,12 @@ export function AdminUsersClient() {
         text: `Password reset for ${res.data.email} and all active sessions revoked.`,
       });
     } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Failed to reset password.";
+      setResetModalError(message);
       setFeedback({
         type: "error",
-        text: err instanceof Error ? err.message : "Failed to reset password.",
+        text: message,
       });
     } finally {
       setResetting(false);
@@ -764,6 +786,8 @@ export function AdminUsersClient() {
                               setResetUser(u);
                               setResetCustomPass("");
                               setResetReason("");
+                              setResetModalError(null);
+                              setResetModalResult(null);
                             }}
                             title="Reset passkey & revoke active sessions"
                             className="rounded-lg border border-white/10 bg-white/[0.03] p-1.5 text-slate-300 hover:border-gold-400/40 hover:text-gold-200 transition cursor-pointer"
@@ -1241,58 +1265,128 @@ export function AdminUsersClient() {
       {/* Reset Passkey Modal */}
       <ModalDialog
         open={Boolean(resetUser)}
-        title="Reset Operator Passkey"
+        title={resetModalResult ? "Password Reset Complete" : "Reset Operator Passkey"}
         subtitle={
           resetUser
             ? `${resetUser.email} · Immediately invalidates all active sessions.`
             : undefined
         }
-        onClose={() => !resetting && setResetUser(null)}
+        onClose={() => {
+          if (resetting) return;
+          setResetUser(null);
+          setResetModalError(null);
+          setResetModalResult(null);
+        }}
       >
-        <form onSubmit={handleResetPassword} className="space-y-4 text-xs">
-          <div>
-            <label className="label">
-              Custom New Password (leave blank to generate high-entropy passkey)
-            </label>
-            <input
-              type="text"
-              minLength={8}
-              maxLength={72}
-              value={resetCustomPass}
-              onChange={(e) => setResetCustomPass(e.target.value)}
-              placeholder="Optional custom password (8-72 chars)"
-              className="input text-xs py-2 font-mono"
-            />
+        {resetModalResult ? (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl border border-bull-400/35 bg-bull-500/10 p-3.5 text-bull-200">
+              Password updated for{" "}
+              <span className="font-semibold text-white">
+                {resetModalResult.email}
+              </span>
+              . All previous sessions have been revoked.
+            </div>
+            <div className="space-y-1.5">
+              <label className="label">New Password (copy and send to customer)</label>
+              <div className="flex items-center gap-2">
+                <div className="flex-1 font-mono text-sm text-white bg-ink-950 border border-gold-400/40 rounded-xl px-3.5 py-2.5 select-all break-all">
+                  {resetModalResult.password}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyText(resetModalResult.password)}
+                  className="btn-primary px-3.5 py-2.5 text-xs shrink-0 cursor-pointer"
+                >
+                  {copiedPass ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" /> Copy
+                    </>
+                  )}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                This plaintext password will not be shown again once dismissed.
+              </p>
+            </div>
+            <div className="flex justify-end pt-2 border-t border-white/[0.06]">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetUser(null);
+                  setResetModalError(null);
+                  setResetModalResult(null);
+                }}
+                className="btn-secondary px-4 py-2 text-xs cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
           </div>
-          <div>
-            <label className="label">Audit Reason</label>
-            <input
-              type="text"
-              value={resetReason}
-              onChange={(e) => setResetReason(e.target.value)}
-              placeholder="e.g., Support ticket #412 password recovery"
-              className="input text-xs py-2"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2 border-t border-white/[0.06]">
-            <button
-              type="button"
-              onClick={() => setResetUser(null)}
-              disabled={resetting}
-              className="btn-secondary px-4 py-2 text-xs cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={resetting}
-              className="btn-primary px-4 py-2 text-xs cursor-pointer"
-            >
-              {resetting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Reset Passkey
-            </button>
-          </div>
-        </form>
+        ) : (
+          <form onSubmit={handleResetPassword} className="space-y-4 text-xs">
+            {resetModalError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-bear-400/40 bg-bear-500/10 p-3 text-bear-200 leading-relaxed"
+              >
+                {resetModalError}
+              </div>
+            )}
+            <div>
+              <label className="label">
+                Custom New Password (leave blank to generate high-entropy passkey)
+              </label>
+              <input
+                type="text"
+                maxLength={72}
+                value={resetCustomPass}
+                onChange={(e) => {
+                  setResetCustomPass(e.target.value);
+                  if (resetModalError) setResetModalError(null);
+                }}
+                placeholder="Optional custom password (8-72 chars)"
+                className="input text-xs py-2 font-mono"
+              />
+            </div>
+            <div>
+              <label className="label">Audit Reason</label>
+              <input
+                type="text"
+                value={resetReason}
+                onChange={(e) => setResetReason(e.target.value)}
+                placeholder="e.g., Support ticket #412 password recovery"
+                className="input text-xs py-2"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-white/[0.06]">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetUser(null);
+                  setResetModalError(null);
+                  setResetModalResult(null);
+                }}
+                disabled={resetting}
+                className="btn-secondary px-4 py-2 text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={resetting}
+                className="btn-primary px-4 py-2 text-xs cursor-pointer"
+              >
+                {resetting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Reset Passkey
+              </button>
+            </div>
+          </form>
+        )}
       </ModalDialog>
 
       {/* Confirmation Dialog for Suspend / Activate / Role / Delete */}

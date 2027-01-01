@@ -63,13 +63,15 @@ export const updateUserSchema = z
   });
 
 export const resetPasswordSchema = z.object({
-  customPassword: z
-    .string()
-    .trim()
-    .min(8, "Custom password must be at least 8 characters.")
-    .max(72, "Custom password must not exceed 72 characters.")
-    .optional()
-    .or(z.literal("")),
+  customPassword: z.preprocess(
+    (val) => (typeof val === "string" ? val.trim() : val),
+    z
+      .string()
+      .min(8, "Custom password must be at least 8 characters.")
+      .max(72, "Custom password must not exceed 72 characters.")
+      .optional()
+      .or(z.literal(""))
+  ),
   reason: optionalReasonSchema,
 });
 

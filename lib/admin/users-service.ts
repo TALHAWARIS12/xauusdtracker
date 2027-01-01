@@ -2,6 +2,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { withDbRetry } from "@/lib/db-retry";
 import { AdminServiceError } from "@/lib/admin/http";
 import { recordAuditEvent } from "@/lib/admin/audit";
 import { ensurePlanExists } from "@/lib/ensure-plans";
@@ -658,10 +659,12 @@ export async function resetUserPasswordByAdmin(
   targetUserId: string,
   input: { customPassword?: string; reason?: string }
 ) {
-  const targetUser = await prisma.user.findUnique({
-    where: { id: targetUserId },
-    select: { id: true, email: true },
-  });
+  const targetUser = await withDbRetry(() =>
+    prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true, email: true },
+    })
+  );
 
   if (!targetUser) {
     throw new AdminServiceError(
@@ -672,7 +675,10 @@ export async function resetUserPasswordByAdmin(
   }
 
   const trimmedCustom = input.customPassword?.trim() ?? "";
-  if (trimmedCustom.length > 0 && (trimmedCustom.length < 8 || trimmedCustom.length > 72)) {
+  if (
+    trimmedCustom.length > 0 &&
+    (trimmedCustom.length < 8 || trimmedCustom.length > 72)
+  ) {
     throw new AdminServiceError(
       "Custom password must be between 8 and 72 characters.",
       400,
@@ -690,31 +696,67 @@ export async function resetUserPasswordByAdmin(
     (input.reason && input.reason.trim()) ||
     `Passkey reset by administrator for operator ${targetUser.email}`;
 
-  await prisma.$transaction(async (tx) => {
-    await tx.user.update({
-      where: { id: targetUser.id },
-      data: {
-        passwordHash,
-        // Revoke all existing sessions for the target user
-        tokenVersion: { increment: 1 },
-      },
-    });
+  const auditPayload = {
+    adminUserId: actor.id,
+    actorEmail: actor.email,
+    targetUserId: targetUser.id,
+    action: "ADMIN_RESET_PASSWORD",
+    reason: auditReason,
+    entityType: "USER",
+    entityId: targetUser.id,
+    metadata: {
+      customProvided: trimmedCustom.length >= 8,
+      sessionsRevoked: true,
+    },
+    ipAddress: actor.ipAddress,
+  };
 
-    await recordAuditEvent(tx, {
-      adminUserId: actor.id,
-      actorEmail: actor.email,
-      targetUserId: targetUser.id,
-      action: "ADMIN_RESET_PASSWORD",
-      reason: auditReason,
-      entityType: "USER",
-      entityId: targetUser.id,
-      metadata: {
-        customProvided: trimmedCustom.length >= 8,
-        sessionsRevoked: true,
-      },
-      ipAddress: actor.ipAddress,
-    });
-  });
+  try {
+    await withDbRetry(() =>
+      prisma.$transaction(
+        async (tx) => {
+          await tx.user.update({
+            where: { id: targetUser.id },
+            data: {
+              passwordHash,
+              // Revoke all existing sessions for the target user
+              tokenVersion: { increment: 1 },
+            },
+            select: { id: true },
+          });
+
+          await recordAuditEvent(tx, auditPayload);
+        },
+        { maxWait: 10_000, timeout: 20_000 }
+      )
+    );
+  } catch (txError) {
+    // Resilient sequential fallback for Neon PgBouncer interactive-transaction hiccups
+    console.warn(
+      "[admin-users] Password reset transaction failed; attempting resilient sequential update:",
+      txError
+    );
+
+    await withDbRetry(() =>
+      prisma.user.update({
+        where: { id: targetUser.id },
+        data: {
+          passwordHash,
+          tokenVersion: { increment: 1 },
+        },
+        select: { id: true },
+      })
+    );
+
+    try {
+      await withDbRetry(() => recordAuditEvent(prisma, auditPayload));
+    } catch (auditErr) {
+      console.error(
+        "[admin-users] Password reset succeeded but audit log write failed:",
+        auditErr
+      );
+    }
+  }
 
   return {
     success: true,
