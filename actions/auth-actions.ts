@@ -1,12 +1,10 @@
 "use server";
 
-import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { signIn, signOut } from "@/auth";
 import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
-import { resolveCountryCodeFromRequest } from "@/lib/analytics/geo-intelligence";
 import {
   checkRateLimit,
   extractClientIp,
@@ -14,7 +12,6 @@ import {
 } from "@/lib/security/rate-limit";
 import {
   buildOAuthOnlyLoginMessage,
-  formatOAuthProvidersLabel,
   type SupportedOAuthProvider,
 } from "@/lib/auth/oauth-account";
 import {
@@ -22,33 +19,15 @@ import {
   diagnoseOAuthProviderConfig,
   isOAuthProviderConfigured,
 } from "@/lib/auth/oauth-config";
-
-const registerSchema = z
-  .object({
-    email: z
-      .string()
-      .trim()
-      .min(1, "Email is required")
-      .email("Please enter a valid email address"),
-    password: z
-      .string()
-      .min(8, "Password must be at least 8 characters long")
-      .max(72, "Password must not exceed 72 characters"),
-    confirmPassword: z.string().min(1, "Please confirm your password"),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: "Passwords do not match",
-    path: ["confirmPassword"],
-  });
+import {
+  registerUserCore,
+  type RegisterFieldErrors,
+} from "@/lib/auth/register-user";
 
 export type RegisterState = {
   success?: boolean;
   error?: string;
-  fieldErrors?: {
-    email?: string[];
-    password?: string[];
-    confirmPassword?: string[];
-  };
+  fieldErrors?: RegisterFieldErrors;
 };
 
 function isNextRedirectError(error: unknown): boolean {
@@ -72,124 +51,40 @@ export async function registerUser(
   _prevState: RegisterState | null,
   formData: FormData
 ): Promise<RegisterState> {
-  const rawEmail = formData.get("email");
-  const rawPassword = formData.get("password");
-  const rawConfirmPassword = formData.get("confirmPassword");
-  const rawReferralCode = formData.get("referralCode");
-
-  const validationResult = registerSchema.safeParse({
-    email: rawEmail,
-    password: rawPassword,
-    confirmPassword: rawConfirmPassword,
-  });
-
-  if (!validationResult.success) {
-    const flattened = validationResult.error.flatten();
-    return {
-      success: false,
-      error: "Please correct the errors in the form.",
-      fieldErrors: flattened.fieldErrors,
-    };
-  }
-
-  const { email, password } = validationResult.data;
-
+  let reqHeaders: Headers | null = null;
   try {
-    const normalizedEmail = email.toLowerCase().trim();
+    reqHeaders = new Headers(await headers());
+  } catch {}
 
-    const existingUser = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-      select: {
-        id: true,
-        passwordHash: true,
-        accounts: { select: { provider: true } },
-      },
-    });
+  const result = await registerUserCore(
+    {
+      email: formData.get("email"),
+      password: formData.get("password"),
+      confirmPassword: formData.get("confirmPassword"),
+      referralCode: formData.get("referralCode"),
+      timezone: formData.get("timezone"),
+    },
+    { requestHeaders: reqHeaders }
+  );
 
-    if (existingUser) {
-      if (!existingUser.passwordHash && existingUser.accounts.length > 0) {
-        const providerLabel = formatOAuthProvidersLabel(
-          existingUser.accounts.map((a) => a.provider)
-        );
-        return {
-          success: false,
-          error: `An account with this email already exists via ${providerLabel}. Please sign in with ${providerLabel} instead.`,
-        };
-      }
-      return {
-        success: false,
-        error: "An account with this email address is already registered.",
-      };
-    }
-
-    // Salt rounds 10 as strictly specified
-    const passwordHash = await bcrypt.hash(password, 10);
-
-    // Validate referral code if provided
-    let referredByCode: string | undefined;
-    if (
-      rawReferralCode &&
-      typeof rawReferralCode === "string" &&
-      rawReferralCode.trim().length > 0
-    ) {
-      const referrer = await prisma.user.findUnique({
-        where: { referralCode: rawReferralCode.trim().toUpperCase() },
-        select: { id: true },
-      });
-      if (referrer) {
-        referredByCode = rawReferralCode.trim().toUpperCase();
-      }
-    }
-
-    const createdUser = await prisma.user.create({
-      data: {
-        email: normalizedEmail,
-        passwordHash,
-        role: "USER",
-        referredByCode: referredByCode ?? null,
-        subscription: {
-          create: {
-            status: "INACTIVE",
-          },
-        },
-      },
-    });
-
-    // Record account origin country from Vercel IP headers or client timezone
-    try {
-      const reqHeaders = await headers();
-      const rawTimezone = formData.get("timezone");
-      const countryCode = resolveCountryCodeFromRequest(
-        reqHeaders,
-        typeof rawTimezone === "string" ? rawTimezone : null
-      );
-      await prisma.siteVisit.create({
-        data: {
-          path: "/__account_geo__",
-          ipHash: createdUser.id,
-          userAgent: countryCode,
-          referrer: normalizedEmail,
-        },
-      });
-    } catch {}
-
-    // Clear any leftover test cookies from previous browser sessions
-    try {
-      const cookieStore = await cookies();
-      cookieStore.delete("sandbox_pro");
-      cookieStore.delete("pro_access");
-    } catch {}
-
-    return {
-      success: true,
-    };
-  } catch (error) {
-    console.error("Registration error:", error);
+  if (!result.ok) {
     return {
       success: false,
-      error: "Internal server error. Failed to create terminal account.",
+      error: result.error,
+      ...(result.code === "VALIDATION" ? { fieldErrors: result.fieldErrors } : {}),
     };
   }
+
+  // Clear any leftover test cookies from previous browser sessions
+  try {
+    const cookieStore = await cookies();
+    cookieStore.delete("sandbox_pro");
+    cookieStore.delete("pro_access");
+  } catch {}
+
+  return {
+    success: true,
+  };
 }
 
 export async function handleSignOut() {
